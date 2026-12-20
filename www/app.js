@@ -31,6 +31,18 @@ function ic(name, size = 20, sw = 2) {
 const q = (sel, root = document) => root.querySelector(sel);
 const qa = (sel, root = document) => [...root.querySelectorAll(sel)];
 const basename = (p) => String(p || '').replace(/[\\/]+$/, '').split(/[\\/]/).pop() || String(p || '');
+const normPathFn = (p) => String(p || '').replace(/\\/g, '/').replace(/\/+$/, '');
+const joinPathFn = (dir, name) => (/[\\/]$/.test(dir) ? dir + name : dir + ((dir.includes('\\') && !dir.includes('/')) ? '\\' : '/') + name);
+const parentDirFn = (p) => {
+  let s = String(p || '');
+  while (s.length > 1 && /[\\/]$/.test(s)) s = s.slice(0, -1);
+  const i = Math.max(s.lastIndexOf('/'), s.lastIndexOf('\\'));
+  if (i < 0) return p;
+  const par = s.slice(0, i);
+  if (!par) return '/';
+  if (par.length === 2 && par.endsWith(':')) return par + '\\';
+  return par;
+};
 const COARSE = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
 
 function fmtTime(ms) {
@@ -56,6 +68,7 @@ const S = {
   info: null,
   projects: [],
   project: null,
+  defaultDir: null,
   sessions: [],
   sessionId: null,
   session: null,
@@ -95,7 +108,7 @@ let toastTimer = null;
 
 function saveUi() {
   try {
-    localStorage.setItem('ocm.ui', JSON.stringify({ projectId: S.project?.id || null, sessionId: S.sessionId || null }));
+    localStorage.setItem('ocm.ui', JSON.stringify({ projectId: S.project?.id || null, projectPath: S.project?.canonical || null, sessionId: S.sessionId || null }));
   } catch {}
 }
 function loadUi() {
@@ -229,16 +242,17 @@ async function bootstrap() {
     const ui = loadUi();
     let defaultDir = null;
     try { const loc = await api.api('/api/location'); defaultDir = loc?.directory || null; } catch {}
-    const normPath = (p) => String(p || '').replace(/\\/g, '/').replace(/\/+$/, '');
-    const savedProject = ui.projectId ? S.projects.find((p) => p.id === ui.projectId) : null;
-    const defaultProject = defaultDir ? S.projects.find((p) => normPath(p.canonical) === normPath(defaultDir)) : null;
+    S.defaultDir = defaultDir;
+    const savedByPath = ui.projectPath ? S.projects.find((p) => normPathFn(p.canonical) === normPathFn(ui.projectPath)) : null;
+    const savedProject = savedByPath || (ui.projectId ? S.projects.find((p) => p.id === ui.projectId) : null);
+    const defaultProject = defaultDir ? S.projects.find((p) => normPathFn(p.canonical) === normPathFn(defaultDir)) : null;
     S.project = savedProject || defaultProject || S.projects[0];
     saveUi();
     await Promise.all([loadLocationData(), loadSessions()]);
     try { const a = await api.api('/api/session/active'); S.active = a.data || {}; } catch {}
     S.loading = false;
     let opened = false;
-    if (ui.sessionId && ui.projectId === S.project?.id) opened = await openSession(ui.sessionId);
+    if (ui.sessionId && (ui.projectId === S.project?.id || normPathFn(ui.projectPath) === normPathFn(S.project?.canonical))) opened = await openSession(ui.sessionId);
     if (!opened) newChat(false);
     renderAll();
   } catch (e) {
@@ -390,11 +404,7 @@ function newChat(close = true) {
   renderAll();
 }
 
-async function selectProject(p) {
-  if (!p) return;
-  closeDrawer();
-  closeSheet();
-  if (S.project?.id === p.id) return;
+async function activateProject(p) {
   S.project = p;
   S.sessionId = null;
   S.session = null;
@@ -414,6 +424,54 @@ async function selectProject(p) {
   S.loading = false;
   newChat(false);
   renderAll();
+}
+
+async function selectProject(p) {
+  if (!p) return;
+  closeDrawer();
+  closeSheet();
+  if (S.project?.id === p.id) return;
+  await activateProject(p);
+}
+
+async function selectDirectory(path) {
+  const canonical = String(path || '').trim();
+  if (!canonical) return;
+  closeDrawer();
+  closeSheet();
+  let p = S.projects.find((x) => normPathFn(x.canonical) === normPathFn(canonical));
+  if (!p) {
+    p = { id: 'dir:' + canonical, canonical, name: basename(canonical), time: {} };
+    S.projects.push(p);
+  }
+  if (S.project?.id === p.id) return;
+  await activateProject(p);
+}
+
+async function listFolders(dir) {
+  const res = await api.api('/api/fs/list?' + locQuery(dir));
+  return (res.data || [])
+    .filter((e) => e.type === 'directory')
+    .map((e) => ({ ...e, name: basename(String(e.path || '').replace(/[\\/]+$/, '')) }))
+    .filter((e) => e.name && e.name !== '.' && e.name !== '..')
+    .sort((a, b) => a.name.localeCompare(b.name, 'ru', { sensitivity: 'base' }));
+}
+
+async function createFolder(parent, name) {
+  const nm = String(name || '').trim();
+  if (!nm) throw new Error('Введите имя папки');
+  if (nm === '.' || nm === '..' || /[\\/]/.test(nm)) throw new Error('Недопустимое имя папки');
+  const target = joinPathFn(parent, nm);
+  const quoted = "'" + target.replace(/'/g, "'\\''") + "'";
+  await api.api('/api/shell?' + locQuery(parent), { method: 'POST', body: { command: `mkdir -p -- ${quoted}` } });
+  for (let i = 0; i < 6; i++) {
+    await new Promise((r) => setTimeout(r, 300));
+    try {
+      const items = await listFolders(parent);
+      if (items.some((x) => x.name === nm)) return target;
+    } catch {}
+  }
+  throw new Error('Не удалось создать папку. Проверьте права доступа.');
 }
 
 async function deleteSession(id, ev) {
@@ -1142,14 +1200,77 @@ function closeDrawer() { q('#drawer').classList.remove('open'); q('#scrim').clas
 function showProjectSheet() {
   closeDrawer();
   const body = el('div', 'picklist');
-  body.innerHTML = S.projects.map((p) => `<button type="button" class="pick${p.id === S.project?.id ? ' active' : ''}" data-proj="${esc(p.id)}"><span class="pick-title">${esc(p.name || basename(p.canonical))}</span><span class="pick-sub">${esc(p.canonical)}</span></button>`).join('') || '<div class="sheet-empty">Проектов нет</div>';
+  const list = S.projects.map((p) => `<button type="button" class="pick${p.id === S.project?.id || normPathFn(p.canonical) === normPathFn(S.project?.canonical) ? ' active' : ''}" data-proj="${esc(p.id)}"><span class="pick-title">${esc(p.name || basename(p.canonical))}</span><span class="pick-sub">${esc(p.canonical)}</span></button>`).join('');
+  body.innerHTML = `<p class="fld-desc" style="margin:0 0 8px">Рабочая папка для агента</p>${list || '<div class="sheet-empty">Проектов нет</div>'}
+    <button type="button" class="pick pick-accent" data-other-folder><span class="pick-title">Другая папка…</span><span class="pick-sub">Выбрать папку на сервере или создать новую</span></button>`;
   body.addEventListener('click', (e) => {
+    const other = e.target.closest('[data-other-folder]');
+    if (other) return showFolderBrowser(S.project?.canonical || S.defaultDir || '/');
     const b = e.target.closest('[data-proj]');
     if (!b) return;
     const p = S.projects.find((x) => x.id === b.dataset.proj);
     if (p) selectProject(p);
   });
   openSheet('Проект', body, 'project');
+}
+
+function showFolderBrowser(startDir) {
+  let dir = startDir || '/';
+  const body = el('div', 'folder-browser');
+  body.innerHTML = `<div class="folder-bar">
+      <button type="button" class="iconbtn sm folder-up" aria-label="На уровень выше">${ic('up', 16, 2.4)}</button>
+      <div class="folder-path">${ic('folder', 16)}<span class="folder-cur"></span></div>
+    </div>
+    <div class="folder-list picklist"></div>
+    <div class="folder-new">
+      <input id="folder-new-name" type="text" placeholder="Имя новой папки" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <button type="button" class="primary sm" id="folder-new-btn">Создать</button>
+    </div>
+    <div class="folder-actions">
+      <button type="button" class="primary" id="folder-select">Выбрать эту папку</button>
+      <button type="button" class="ghost" id="folder-cancel">Отмена</button>
+    </div>`;
+  const curEl = body.querySelector('.folder-cur');
+  const upBtn = body.querySelector('.folder-up');
+  const listEl = body.querySelector('.folder-list');
+  const load = async () => {
+    curEl.textContent = dir;
+    upBtn.disabled = parentDirFn(dir) === dir;
+    listEl.innerHTML = `<div class="sheet-empty"><span class="spinner lg"></span></div>`;
+    const requested = dir;
+    try {
+      const items = await listFolders(requested);
+      if (!body.isConnected || requested !== dir) return;
+      listEl.innerHTML = items.map((f) => `<button type="button" class="pick folder-row" data-folder="${esc(f.name)}"><span class="folder-ico">${ic('folder', 19)}</span><span class="pick-title">${esc(f.name)}</span><span class="chev">${ic('chev', 16)}</span></button>`).join('')
+        + (items.length ? '' : `<div class="sheet-empty">Подпапок нет. Можно выбрать эту папку или создать новую.</div>`);
+      listEl.querySelectorAll('[data-folder]').forEach((b) => {
+        b.onclick = () => { dir = joinPathFn(dir, b.dataset.folder); load(); };
+      });
+    } catch (e) {
+      if (body.isConnected && requested === dir) listEl.innerHTML = `<div class="sheet-empty">${esc(e?.message || 'Не удалось открыть папку')}</div>`;
+    }
+  };
+  upBtn.onclick = () => { dir = parentDirFn(dir); load(); };
+  body.querySelector('#folder-new-btn').onclick = async () => {
+    const inp = body.querySelector('#folder-new-name');
+    const nm = inp.value.trim();
+    if (!nm) { toast('Введите имя папки'); return; }
+    const btn = body.querySelector('#folder-new-btn');
+    btn.disabled = true; btn.textContent = 'Создаём…';
+    try {
+      const target = await createFolder(dir, nm);
+      inp.value = '';
+      toast('Папка создана: ' + basename(target));
+      if (body.isConnected) await load();
+    } catch (e) {
+      toast(e?.message || 'Не удалось создать папку', 3200);
+    }
+    if (body.isConnected) { btn.disabled = false; btn.textContent = 'Создать'; }
+  };
+  body.querySelector('#folder-select').onclick = () => selectDirectory(dir);
+  body.querySelector('#folder-cancel').onclick = () => showProjectSheet();
+  openSheet('Выбор папки', body, 'folder');
+  load();
 }
 
 async function applyModel(ref) {

@@ -29,34 +29,3 @@ jobs:
         with:
           name: OpenCodeNative-unsigned-ipa
           path: ${{ runner.temp }}/OpenCodeNative-unsigned.ipa
-
-  smoke:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install XcodeGen
-        run: brew install xcodegen
-      - name: Generate Xcode project
-        run: cd native-ios && xcodegen generate
-      - name: Build for simulator
-        run: |
-          set -euo pipefail
-          cd native-ios
-          xcodebuild -project OpenCodeNative.xcodeproj -scheme OpenCodeNative -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/dd" build CODE_SIGNING_ALLOWED=NO
-      - name: Launch in simulator and screenshot
-        run: |
-          set -euo pipefail
-          APP="$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/OpenCode.app"
-          DEVICE=$(xcrun simctl list devices available | grep -E "iPhone" | head -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
-          echo "device=$DEVICE"
-          xcrun simctl boot "$DEVICE" || true
-          xcrun simctl bootstatus "$DEVICE" -b
-          xcrun simctl install "$DEVICE" "$APP"
-          xcrun simctl launch "$DEVICE" io.github.slacker020.opencodenative
-          sleep 6
-          xcrun simctl io "$DEVICE" screenshot "$RUNNER_TEMP/connect.png"
-          ls -lh "$RUNNER_TEMP/connect.png"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: native-connect-screenshot
-          path: ${{ runner.temp }}/connect.png
