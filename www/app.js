@@ -157,7 +157,7 @@ async function onConnectSubmit(e) {
       conn = { url: api.normalizeServerUrl(raw), password: pass };
     }
     api.setConn(conn);
-    const info = await api.api('/api/info');
+    const info = await api.api('/api/info', { timeout: 120000 });
     api.saveConn(conn);
     q('#connect-error').classList.add('hidden');
     setConnectBusy(false);
@@ -222,7 +222,7 @@ async function enterApp(force) {
 
 async function bootstrap() {
   try {
-    if (!S.info) S.info = await api.api('/api/info');
+    if (!S.info) S.info = await api.api('/api/info', { timeout: 120000 });
     await loadProjects();
     const ui = loadUi();
     S.project = S.projects.find((p) => p.id === ui.projectId) || S.projects[0];

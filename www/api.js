@@ -66,21 +66,31 @@ function basicAuth() {
 
 export async function api(path, opts = {}) {
   if (!conn) throw new ApiError('Нет подключения к серверу', 401, 'UnauthorizedError');
-  const { method = 'GET', body, signal, headers = {} } = opts;
+  const { method = 'GET', body, signal, headers = {}, timeout = 60000 } = opts;
   const h = { Authorization: basicAuth(), Accept: 'application/json', ...headers };
   let payload;
   if (body !== undefined) {
     h['Content-Type'] = 'application/json';
     payload = JSON.stringify(body);
   }
+  const ctrl = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => { timedOut = true; ctrl.abort(); }, timeout);
+  const onAbort = () => ctrl.abort();
+  if (signal) signal.addEventListener('abort', onAbort, { once: true });
   let res;
+  let text;
   try {
-    res = await fetch(conn.url + path, { method, headers: h, body: payload, signal });
+    res = await fetch(conn.url + path, { method, headers: h, body: payload, signal: ctrl.signal });
+    text = await res.text();
   } catch (e) {
+    if (timedOut) throw new ApiError('Сервер не отвечает. Если облачный сервер спит, подождите полминуты и попробуйте снова.', 0, 'TimeoutError');
     if (e?.name === 'AbortError') throw e;
     throw new ApiError('Сервер недоступен. Проверьте соединение.', 0, 'NetworkError');
+  } finally {
+    clearTimeout(timer);
+    if (signal) signal.removeEventListener('abort', onAbort);
   }
-  const text = await res.text();
   let data = null;
   if (text) {
     try { data = JSON.parse(text); } catch { data = null; }
