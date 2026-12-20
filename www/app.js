@@ -69,6 +69,7 @@ const S = {
   agents: [],
   integrations: [],
   defaultModel: null,
+  lastModel: (() => { try { return JSON.parse(localStorage.getItem('ocm.lastModel') || 'null'); } catch { return null; } })(),
   agent: null,
   model: null,
   attachments: [],
@@ -383,7 +384,7 @@ function newChat(close = true) {
   S.stick = true;
   S.needFullRender = false;
   S.agent = null;
-  S.model = S.defaultModel || null;
+  S.model = S.lastModel && findModel(S.lastModel) ? S.lastModel : (S.defaultModel || null);
   saveUi();
   if (close) { closeDrawer(); closeSheet(); }
   renderAll();
@@ -1157,6 +1158,8 @@ async function applyModel(ref) {
       await api.api(`/api/session/${S.sessionId}/model`, { method: 'POST', body: { model: ref } });
     }
     S.model = ref;
+    S.lastModel = ref;
+    try { localStorage.setItem('ocm.lastModel', JSON.stringify(ref)); } catch {}
     if (S.session) S.session.model = ref;
     closeSheet();
     renderChips();
