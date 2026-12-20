@@ -4,8 +4,9 @@
 
 Главное: приложению **не нужен компьютер**. Сервер OpenCode живёт в облаке (Render, Docker, VPS), а телефон подключается к нему по HTTPS. На свежем облачном сервере сразу доступны бесплатные модели OpenCode (DeepSeek V4.1 Flash Free, Big Pickle и другие) - ключи и аккаунты не обязательны.
 
+- **Нативное iOS-приложение (SwiftUI, без WebView)**: https://github.com/slacker020/opencode-mobile/releases/download/v1.0.0/OpenCodeNative-unsigned.ipa
 - PWA: https://slacker020.github.io/opencode-mobile/
-- iOS-сборка: GitHub Actions → workflow «iOS build (unsigned .ipa)» → артефакт `OpenCodeMobile-unsigned-ipa`
+- iOS-обёртка Capacitor (запасной вариант): workflow «iOS build (unsigned .ipa)» → артефакт `OpenCodeMobile-unsigned-ipa`
 - Облачный сервер в один клик: https://render.com/deploy?repo=https://github.com/slacker020/opencode-mobile
 
 ## Как пользоваться без компьютера
@@ -21,6 +22,8 @@
 
 - Подключение по одноразовой ссылке `opencode pair` или по адресу сервера и паролю (Basic auth, как у официального API).
 - Проекты и сессии: переключение проектов, список последних 50 сессий проекта, создание, удаление.
+- Папки: выбор рабочей папки прямо на сервере (обзор директорий, переход вверх/внутрь), создание новых папок (`mkdir` через API сервера), выбор папки как рабочего пространства агента.
+- Нативное приложение `native-ios/`: SwiftUI + URLSession + SSE (без WebView), Keychain для пароля, системные меню/листы, разрешения, выбор модели и агента, Markdown с блоками кода, карточки инструментов, обзор и создание папок. Сборка: workflow «iOS native build (SwiftUI .ipa)», bundle id `io.github.slacker020.opencodenative`, iOS 16+.
 - Чат в реальном времени: SSE-поток, текст, свёрнутые размышления, карточки инструментов с входом/результатом, остановка выполнения, отправка сообщений «вдогонку».
 - Разрешения: всплывающая панель «Разрешить / Всегда разрешать / Отклонить» по событиям `permission.asked`.
 - Формы: строки, числа, флажки, выпадающие списки, множественный выбор, условные поля.
