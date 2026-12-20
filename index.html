@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>OpenCode Mobile</title>
+  <meta name="description" content="Мобильный клиент OpenCode: чат с ИИ-агентом, инструменты, разрешения и изменения кода прямо с телефона.">
+  <meta name="theme-color" content="#0a0910">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="OpenCode">
+  <meta name="format-detection" content="telephone=no">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <div id="app">
+    <!-- Экран подключения -->
+    <section id="connect" class="connect">
+      <div class="connect-glow" aria-hidden="true"></div>
+      <div class="connect-card">
+        <div class="brandmark lg" aria-hidden="true">
+          <svg viewBox="0 0 64 64"><path d="M17 20l13 12-13 12M35 44h14" fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </div>
+        <h1 class="connect-title">OpenCode <span>Mobile</span></h1>
+        <p class="lead">ИИ-агент для кода в кармане. Подключитесь к своему серверу OpenCode - и работайте с сессиями, инструментами и изменениями файлов без компьютера.</p>
+
+        <form id="connect-form" novalidate>
+          <label for="link">Ссылка сопряжения или адрес сервера</label>
+          <input id="link" type="url" inputmode="url" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="https://…/auth/connect/… или https://server.example">
+          <div id="manual-pass" class="field hidden">
+            <label for="password">Пароль сервера</label>
+            <input id="password" type="password" autocomplete="current-password" placeholder="OPENCODE_PASSWORD">
+          </div>
+          <div id="connect-error" class="connect-error hidden" role="alert"></div>
+          <button id="connect-btn" type="submit" class="primary big">Подключиться</button>
+        </form>
+
+        <details class="how">
+          <summary>Где взять ссылку или пароль?</summary>
+          <div class="how-body">
+            <p><b>Ссылка сопряжения.</b> На сервере выполните <code>opencode pair</code> и вставьте ссылку выше. Ссылка действует 5 минут и работает один раз, а вход по ней сохраняется надолго.</p>
+            <p><b>Адрес и пароль.</b> Подойдут для постоянного доступа: укажите URL сервера и пароль из переменной <code>OPENCODE_PASSWORD</code>.</p>
+            <p><b>Без компьютера.</b> Сервер OpenCode можно запустить в облаке через Render - один раз нажать кнопку, войти через GitHub и задать пароль. Дальше телефон работает с ним откуда угодно, компьютер не нужен.</p>
+            <a class="ghost sm deploy-btn" href="https://render.com/deploy?repo=https://github.com/slacker020/opencode-mobile" target="_blank" rel="noopener">Развернуть сервер в облаке (Render)</a>
+          </div>
+        </details>
+      </div>
+      <p class="connect-foot">OpenCode Mobile · PWA-клиент для OpenCode V2</p>
+    </section>
+
+    <!-- Основной интерфейс -->
+    <div id="shell" class="shell hidden">
+      <aside id="drawer" class="drawer" aria-label="Сессии и проекты">
+        <div class="drawer-head">
+          <div class="brandrow">
+            <div class="brandmark sm" aria-hidden="true">
+              <svg viewBox="0 0 64 64"><path d="M17 20l13 12-13 12M35 44h14" fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </div>
+            <div class="brandtext"><b>OpenCode</b><span id="srv-state" class="srv-state">подключение…</span></div>
+            <button id="btn-refresh" class="iconbtn" type="button" aria-label="Обновить" title="Обновить"></button>
+          </div>
+          <button id="project-btn" class="project-btn" type="button">
+            <span class="project-ico" id="project-ico"></span>
+            <span class="project-txt"><b id="project-name">Проект</b><small id="project-path"></small></span>
+            <span class="chev" id="project-chev"></span>
+          </button>
+        </div>
+        <div class="sessions-label"><span>Сессии</span><button id="btn-new-drawer" class="mini-btn" type="button">+ Новая</button></div>
+        <div id="sessions" class="sessions"></div>
+        <div class="drawer-foot">
+          <div class="srv-line"><span id="srv-dot" class="dot"></span><span id="srv-url" class="srv-url"></span></div>
+          <div class="foot-btns">
+            <button id="btn-settings" class="ghost sm" type="button">Сервер и настройки</button>
+          </div>
+        </div>
+      </aside>
+      <div id="scrim" class="scrim"></div>
+
+      <main class="main">
+        <header class="topbar">
+          <button id="btn-menu" class="iconbtn" type="button" aria-label="Меню"></button>
+          <div class="title-wrap">
+            <div id="chat-title" class="chat-title">OpenCode</div>
+            <div id="chat-sub" class="chat-sub">подключение…</div>
+          </div>
+          <button id="btn-diff-top" class="iconbtn hidden" type="button" aria-label="Изменения файлов" title="Изменения файлов"></button>
+          <button id="btn-new" class="iconbtn accent" type="button" aria-label="Новый чат" title="Новый чат"></button>
+        </header>
+        <div id="banner" class="banner hidden" role="status"></div>
+
+        <section id="chat" class="chat">
+          <div id="messages" class="messages" aria-live="polite"></div>
+          <button id="btn-jump" class="jump hidden" type="button" aria-label="Вниз"></button>
+          <div class="composer-wrap">
+            <div id="attention" class="attention hidden"></div>
+            <div id="attachments" class="attachments hidden"></div>
+            <div class="composer">
+              <button id="btn-attach" class="iconbtn" type="button" aria-label="Прикрепить файл"></button>
+              <textarea id="input" rows="1" placeholder="Спросите что угодно…" enterkeyhint="enter" autocomplete="off"></textarea>
+              <button id="btn-stop" class="stop hidden" type="button" aria-label="Остановить"></button>
+              <button id="btn-send" class="send" type="button" aria-label="Отправить" disabled></button>
+            </div>
+            <div class="chips">
+              <button id="btn-agent" class="chip" type="button"></button>
+              <button id="btn-model" class="chip" type="button"></button>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <div id="sheet" class="sheet hidden" role="dialog" aria-modal="true">
+      <div class="sheet-panel">
+        <div class="sheet-head"><h3 id="sheet-title"></h3><button id="sheet-close" class="iconbtn" type="button" aria-label="Закрыть"></button></div>
+        <div id="sheet-body" class="sheet-body"></div>
+      </div>
+    </div>
+    <div id="toast" class="toast hidden" role="status"></div>
+    <input id="file-input" type="file" accept="image/*,text/*,application/pdf,application/json,application/xml" multiple class="hidden">
+  </div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
