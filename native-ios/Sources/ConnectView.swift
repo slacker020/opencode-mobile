@@ -33,8 +33,11 @@ struct ConnectView: View {
                         .padding(.top, 10)
                         .padding(.horizontal, 6)
 
+                    featureChips
+                        .padding(.top, 16)
+
                     card
-                        .padding(.top, 24)
+                        .padding(.top, 16)
 
                     helpSection
                         .padding(.top, 18)
@@ -61,6 +64,30 @@ struct ConnectView: View {
             RadialGradient(colors: [Theme.cyan.opacity(0.16), .clear], center: .init(x: 0.98, y: 0.12), startRadius: 10, endRadius: 360)
         }
         .ignoresSafeArea()
+    }
+
+    private var featureChips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 7) {
+                featureChip("bubble.left.fill", "Чаты")
+                featureChip("wrench.and.screwdriver.fill", "Инструменты")
+                featureChip("folder.fill", "Папки")
+                featureChip("checkmark.seal.fill", "Подписка")
+            }
+            .padding(.horizontal, 2)
+        }
+    }
+
+    private func featureChip(_ icon: String, _ text: String) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: icon).font(.system(size: 10, weight: .semibold)).foregroundColor(Theme.accentLight)
+            Text(text).font(.system(size: 11.5, weight: .semibold)).foregroundColor(Color(red: 0.8, green: 0.78, blue: 0.9)).lineLimit(1)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(Theme.surface.opacity(0.85))
+        .overlay(Capsule().stroke(Theme.border, lineWidth: 1))
+        .clipShape(Capsule())
     }
 
     private var card: some View {

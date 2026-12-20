@@ -5,60 +5,84 @@ struct ModelPickerSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
 
-    private var filtered: [ModelInfo] {
+    private func rank(_ m: ModelInfo) -> Int {
+        if m.providerID == "opencode-go" { return 0 }
+        if m.providerID == "opencode" { return 1 }
+        return 2
+    }
+
+    private var ordered: [ModelInfo] {
+        let base = model.models.enumerated().sorted { a, b in
+            let ra = rank(a.element), rb = rank(b.element)
+            if ra != rb { return ra < rb }
+            return a.offset < b.offset
+        }.map { $0.element }
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if q.isEmpty { return model.models }
-        return model.models.filter { m in
+        if q.isEmpty { return base }
+        return base.filter { m in
             (m.name ?? "").lowercased().contains(q) || m.id.lowercased().contains(q) || (m.modelID ?? "").lowercased().contains(q) || m.providerID.lowercased().contains(q)
         }
     }
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(spacing: 8) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "magnifyingglass").foregroundColor(Theme.muted)
-                        TextField("Поиск модели…", text: $query)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .font(.system(size: 16))
-                            .foregroundColor(Theme.text)
-                        if !query.isEmpty {
-                            Button { query = "" } label: {
-                                Image(systemName: "xmark.circle.fill").foregroundColor(Theme.faint)
-                            }.buttonStyle(.plain)
+            ZStack {
+                AppBackground()
+                ScrollView {
+                    VStack(spacing: 9) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "magnifyingglass").foregroundColor(Theme.muted)
+                            TextField("Поиск модели…", text: $query)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .font(.system(size: 16))
+                                .foregroundColor(Theme.text)
+                            if !query.isEmpty {
+                                Button { query = "" } label: {
+                                    Image(systemName: "xmark.circle.fill").foregroundColor(Theme.faint)
+                                }.buttonStyle(.plain)
+                            }
                         }
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 11)
-                    .background(Theme.surface2)
-                    .overlay(RoundedRectangle(cornerRadius: 13).stroke(Theme.border, lineWidth: 1))
-                    .clipShape(RoundedRectangle(cornerRadius: 13))
-                    .padding(.bottom, 4)
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, 12)
+                        .background(Theme.surface2)
+                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Theme.borderStrong, lineWidth: 1))
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
 
-                    if filtered.isEmpty {
-                        Text(model.models.isEmpty ? "Сервер не вернул список моделей" : "Модели не найдены")
-                            .font(.subheadline)
-                            .foregroundColor(Theme.muted)
-                            .padding(.top, 30)
-                    } else {
-                        ForEach(filtered, id: \.uid) { m in
-                            ModelRowView(m: m, current: model.currentModel ?? model.defaultModel, subtitle: model.modelSubtitle(m)) { ref in
-                                model.selectModel(ref)
-                                dismiss()
+                        if model.models.contains(where: { $0.providerID == "opencode-go" }) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "checkmark.seal.fill").font(.system(size: 11)).foregroundColor(Theme.accentLight)
+                                Text("Сверху - модели твоей подписки OpenCode Go")
+                                    .font(.system(size: 11.5, weight: .medium))
+                                    .foregroundColor(Theme.muted)
+                                Spacer()
+                            }
+                            .padding(.horizontal, 4)
+                            .padding(.bottom, 2)
+                        }
+
+                        if ordered.isEmpty {
+                            Text(model.models.isEmpty ? "Сервер не вернул список моделей" : "Модели не найдены")
+                                .font(.subheadline)
+                                .foregroundColor(Theme.muted)
+                                .padding(.top, 34)
+                        } else {
+                            ForEach(ordered, id: \.uid) { m in
+                                ModelRowView(m: m, current: model.currentModel ?? model.defaultModel, subtitle: model.modelSubtitle(m)) { ref in
+                                    model.selectModel(ref)
+                                    dismiss()
+                                }
                             }
                         }
                     }
+                    .padding(16)
                 }
-                .padding(16)
             }
-            .background(Theme.bg.ignoresSafeArea())
             .navigationTitle("Модель")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("Готово") { dismiss() }.foregroundColor(Theme.accentLight)
+                    Button("Готово") { dismiss() }.foregroundColor(Theme.accentLight).fontWeight(.semibold)
                 }
             }
         }
@@ -77,25 +101,41 @@ struct ModelRowView: View {
         return cur.providerID == m.providerID && (cur.id == m.id || cur.id == m.modelID)
     }
 
+    private var isSubscription: Bool { m.providerID == "opencode-go" }
+    private var isFree: Bool { m.providerID == "opencode" }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 8) {
             Button {
                 onSelect(m.defaultRef)
             } label: {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(m.displayName)
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundColor(Theme.text)
-                        .multilineTextAlignment(.leading)
-                    Text(subtitle)
-                        .font(.system(size: 12))
-                        .foregroundColor(Theme.muted)
-                        .lineLimit(1)
+                HStack(alignment: .top, spacing: 11) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(Theme.accent.opacity(selectedMain ? 0.32 : 0.14))
+                            .frame(width: 34, height: 34)
+                        Image(systemName: "cpu")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(Theme.accentLight)
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text(m.displayName)
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundColor(Theme.text)
+                                .multilineTextAlignment(.leading)
+                            badge
+                        }
+                        Text(subtitle)
+                            .font(.system(size: 12))
+                            .foregroundColor(Theme.muted)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                    Image(systemName: selectedMain ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 18))
+                        .foregroundColor(selectedMain ? Theme.accentLight : Theme.faint.opacity(0.45))
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 12)
-                .padding(.top, 10)
-                .padding(.bottom, (m.variants?.isEmpty ?? true) ? 10 : 4)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -104,24 +144,50 @@ struct ModelRowView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         Text("ВАРИАНТ")
-                            .font(.system(size: 10, weight: .bold))
+                            .font(.system(size: 9.5, weight: .bold))
                             .tracking(0.5)
                             .foregroundColor(Theme.faint)
                         ForEach(variants) { v in
                             variantButton(v)
                         }
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 9)
+                    .padding(.leading, 45)
                 }
             }
         }
-        .background(selectedMain ? Theme.accent.opacity(0.15) : Theme.surface)
-        .overlay(
-            RoundedRectangle(cornerRadius: 13, style: .continuous)
-                .stroke(selectedMain ? Theme.accent.opacity(0.4) : Theme.border, lineWidth: 1)
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                .fill(selectedMain ? Color(red: 0.13, green: 0.105, blue: 0.22) : Theme.surface.opacity(0.92))
         )
-        .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                .stroke(selectedMain ? Theme.accent.opacity(0.55) : Theme.border, lineWidth: 1)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+    }
+
+    @ViewBuilder
+    private var badge: some View {
+        if isSubscription {
+            Text("ПОДПИСКА")
+                .font(.system(size: 9, weight: .bold))
+                .tracking(0.4)
+                .foregroundColor(Theme.accentLight)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2.5)
+                .background(Theme.accent.opacity(0.22))
+                .clipShape(Capsule())
+        } else if isFree {
+            Text("БЕСПЛАТНО")
+                .font(.system(size: 9, weight: .bold))
+                .tracking(0.4)
+                .foregroundColor(Theme.green)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2.5)
+                .background(Theme.green.opacity(0.14))
+                .clipShape(Capsule())
+        }
     }
 
     private func variantButton(_ v: ModelVariant) -> some View {
@@ -130,12 +196,12 @@ struct ModelRowView: View {
             onSelect(ModelRef(id: m.id, providerID: m.providerID, variant: v.id))
         } label: {
             Text(v.id)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundColor(active ? .white : Color(red: 0.79, green: 0.765, blue: 0.88))
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(active ? .white : Color(red: 0.8, green: 0.78, blue: 0.9))
                 .padding(.horizontal, 11)
                 .padding(.vertical, 5)
-                .background(active ? Theme.accent.opacity(0.35) : Theme.surface2)
-                .overlay(Capsule().stroke(active ? Theme.accent.opacity(0.7) : Theme.border, lineWidth: 1))
+                .background(active ? Theme.accent.opacity(0.45) : Theme.surface2)
+                .overlay(Capsule().stroke(active ? Theme.accent.opacity(0.8) : Theme.border, lineWidth: 1))
                 .clipShape(Capsule())
         }
         .buttonStyle(.plain)

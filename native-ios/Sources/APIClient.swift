@@ -103,19 +103,34 @@ final class APIClient {
                     guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
                         throw APIError(message: "Поток событий недоступен", status: (response as? HTTPURLResponse)?.statusCode ?? 0)
                     }
+                    // Читаем поток побайтово, чтобы не зависеть от того, как AsyncLineSequence обрабатывает пустые строки.
+                    var lineBytes: [UInt8] = []
                     var dataLines: [String] = []
-                    for try await line in bytes.lines {
-                        if Task.isCancelled { break }
-                        if line.hasPrefix("data:") {
-                            dataLines.append(String(line.dropFirst(5)).trimmingCharacters(in: .whitespaces))
-                        } else if line.isEmpty, !dataLines.isEmpty {
-                            let payload = dataLines.joined(separator: "\n")
-                            dataLines.removeAll()
-                            if let d = payload.data(using: .utf8), let ev = try? JSONDecoder().decode(SSEEvent.self, from: d) {
-                                continuation.yield(ev)
-                            }
+                    func dispatch() {
+                        guard !dataLines.isEmpty else { return }
+                        let payload = dataLines.joined(separator: "\n")
+                        dataLines.removeAll(keepingCapacity: true)
+                        if let d = payload.data(using: .utf8), let ev = try? JSONDecoder().decode(SSEEvent.self, from: d) {
+                            continuation.yield(ev)
                         }
                     }
+                    for try await byte in bytes {
+                        if Task.isCancelled { break }
+                        if byte == 10 {
+                            let line = String(decoding: lineBytes, as: UTF8.self)
+                            lineBytes.removeAll(keepingCapacity: true)
+                            if line.isEmpty {
+                                dispatch()
+                            } else if line.hasPrefix("data:") {
+                                var value = String(line.dropFirst(5))
+                                if value.hasPrefix(" ") { value.removeFirst() }
+                                dataLines.append(value)
+                            }
+                        } else if byte != 13 {
+                            lineBytes.append(byte)
+                        }
+                    }
+                    dispatch()
                     continuation.finish()
                 } catch {
                     continuation.finish(throwing: error)

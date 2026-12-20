@@ -14,6 +14,7 @@ struct OpenCodeNativeApp: App {
 
 struct RootView: View {
     @EnvironmentObject var model: AppModel
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         Group {
@@ -23,7 +24,7 @@ struct RootView: View {
                 }
             } else if model.booting {
                 ZStack {
-                    Theme.bg.ignoresSafeArea()
+                    AppBackground()
                     VStack(spacing: 18) {
                         LogoBadge(size: 74)
                         ProgressView().tint(Theme.accentLight)
@@ -56,5 +57,8 @@ struct RootView: View {
             }
         }
         .animation(.easeInOut(duration: 0.2), value: model.toast)
+        .onChange(of: scenePhase) { phase in
+            if phase == .active { model.appBecameActive() }
+        }
     }
 }

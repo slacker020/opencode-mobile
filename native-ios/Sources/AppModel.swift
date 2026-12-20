@@ -57,6 +57,8 @@ final class AppModel: ObservableObject {
     private var defaults: UserDefaults { UserDefaults.standard }
     private var api: APIClient?
     private var eventTask: Task<Void, Never>?
+    private var healthTask: Task<Void, Never>?
+    private var pollTask: Task<Void, Never>?
     private var refreshTask: Task<Void, Never>?
     private var sessionsTask: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
@@ -101,6 +103,7 @@ final class AppModel: ObservableObject {
             serverInfo = info
             api = APIClient(conn: c)
             conn = c
+            online = true
             booting = true
             await bootstrap()
         } catch {
@@ -112,6 +115,8 @@ final class AppModel: ObservableObject {
 
     func disconnect(keepError: Bool = false) {
         eventTask?.cancel(); eventTask = nil
+        healthTask?.cancel(); healthTask = nil
+        pollTask?.cancel(); pollTask = nil
         refreshTask?.cancel(); refreshTask = nil
         sessionsTask?.cancel(); sessionsTask = nil
         api = nil
@@ -144,6 +149,7 @@ final class AppModel: ObservableObject {
         booting = true
         do {
             if serverInfo == nil { serverInfo = try await api.send("/api/info", timeout: 120) }
+            online = true
             await loadProjects()
             var defaultDir: String?
             if let loc: LocationInfo = try? await api.send("/api/location") { defaultDir = loc.directory }
@@ -169,6 +175,8 @@ final class AppModel: ObservableObject {
                 newChat()
             }
             startEvents()
+            startHealthMonitor()
+            if busy { startBusyPolling() }
         } catch {
             booting = false
             let msg = friendlyError(error)
@@ -303,13 +311,88 @@ final class AppModel: ObservableObject {
         throw APIError(message: "Не удалось создать папку. Проверьте права доступа.", status: 0)
     }
 
+    func checkHealth() async {
+        guard let api, conn != nil else { return }
+        do {
+            let info: ServerInfo = try await api.send("/api/info", timeout: 12)
+            serverInfo = info
+            if !online { online = true }
+        } catch {
+            if let e = error as? APIError {
+                if e.status == 401 { sessionExpired(); return }
+                if e.status == 0 { online = false }
+            } else {
+                online = false
+            }
+        }
+    }
+
     func checkConnection() async {
         guard let api else { return }
         do {
             let info: ServerInfo = try await api.send("/api/info", timeout: 120)
             serverInfo = info
+            online = true
             showToast("Связь есть · OpenCode \(info.version ?? "")")
-        } catch { showToast(friendlyError(error)) }
+        } catch {
+            if let e = error as? APIError, e.status == 0 { online = false }
+            showToast(friendlyError(error))
+        }
+    }
+
+    private func startHealthMonitor() {
+        healthTask?.cancel()
+        healthTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                guard let self else { break }
+                let delay: UInt64 = self.online ? 10_000_000_000 : 4_000_000_000
+                try? await Task.sleep(nanoseconds: delay)
+                if Task.isCancelled { break }
+                await self.checkHealth()
+            }
+        }
+    }
+
+    func appBecameActive() {
+        startEvents()
+        startHealthMonitor()
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.checkHealth()
+            guard self.online else { return }
+            await self.loadSessions()
+            if let sid = self.sessionId {
+                if let active: [String: ActiveEntry] = try? await self.api?.data("/api/session/active") {
+                    self.activeIDs = Set(active.keys)
+                    self.busy = active[sid] != nil
+                }
+                await self.refreshMessages()
+                await self.refreshSessionMeta()
+                if self.busy { self.startBusyPolling() }
+            }
+        }
+    }
+
+    private func startBusyPolling() {
+        pollTask?.cancel()
+        pollTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_300_000_000)
+                guard let self, !Task.isCancelled, let sid = self.sessionId, self.busy else { break }
+                await self.refreshMessages()
+                if let active: [String: ActiveEntry] = try? await self.api?.data("/api/session/active") {
+                    self.activeIDs = Set(active.keys)
+                    if active[sid] == nil {
+                        let hasAssistant = self.messages.contains { $0.isAssistant && !$0.id.hasPrefix("local_") }
+                        if hasAssistant {
+                            self.busy = false
+                            self.finalizeExecution()
+                            break
+                        }
+                    }
+                }
+            }
+        }
     }
 
     // MARK: - Сессии
@@ -336,6 +419,7 @@ final class AppModel: ObservableObject {
             currentAgent = s.agent
             if let m = s.model, findModel(m) != nil { currentModel = m } else { currentModel = defaultModel }
             loadingMessages = false
+            if busy { startBusyPolling() }
             if let p = pendingPermissions.first, activePermission == nil { activePermission = p }
         } catch {
             guard sessionId == id else { return }
@@ -350,6 +434,7 @@ final class AppModel: ObservableObject {
     }
 
     func newChat() {
+        pollTask?.cancel(); pollTask = nil
         refreshTask?.cancel(); refreshTask = nil
         sessionId = nil; session = nil; messages = []; streaming = [:]; busy = false; loadingMessages = false
         pendingPermissions = []; activePermission = nil
@@ -418,8 +503,10 @@ final class AppModel: ObservableObject {
                 let _: EmptyResponse = try await api.send("/api/session/\(sid)/prompt", method: "POST", bodyData: try JSONEncoder().encode(PromptBody(text: text)))
                 if sid == self.sessionId {
                     self.busy = true
+                    self.online = true
                     self.activeIDs.insert(sid)
                     self.scheduleRefresh(0.15)
+                    self.startBusyPolling()
                 }
                 await self.loadSessions()
             } catch {
@@ -536,7 +623,8 @@ final class AppModel: ObservableObject {
                 guard let self, let api = self.api else { break }
                 var connected = false
                 do {
-                    for try await ev in api.openEventStream() {
+                    let stream = api.openEventStream()
+                    for try await ev in stream {
                         if Task.isCancelled { break }
                         if ev.type == "server.connected" {
                             if !connected { connected = true; self.handleUp() }
@@ -564,10 +652,18 @@ final class AppModel: ObservableObject {
             }
             await self.refreshMessages()
             await self.refreshSessionMeta()
+            if self.busy { self.startBusyPolling() }
         }
     }
 
-    private func handleDown() { online = false }
+    private func handleDown() {
+        // Разрыв SSE ещё не значит, что сервер недоступен: проверяем здоровье отдельным запросом.
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            guard let self, !Task.isCancelled else { return }
+            await self.checkHealth()
+        }
+    }
 
     private func handle(_ ev: SSEEvent) {
         let type = ev.type
@@ -638,6 +734,7 @@ final class AppModel: ObservableObject {
             if sid == sessionId {
                 busy = true
                 scheduleRefresh(0.12)
+                startBusyPolling()
             }
         case "session.execution.succeeded", "session.execution.failed", "session.execution.interrupted":
             activeIDs.remove(sid)
@@ -769,6 +866,7 @@ final class AppModel: ObservableObject {
     }
 
     private func finalizeExecution() {
+        pollTask?.cancel(); pollTask = nil
         refreshTask?.cancel()
         refreshTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 200_000_000)

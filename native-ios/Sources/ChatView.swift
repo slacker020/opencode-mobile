@@ -7,6 +7,7 @@ struct ChatView: View {
     @State private var showSessions = false
     @State private var showModelPicker = false
     @State private var showSettings = false
+    @FocusState private var inputFocused: Bool
 
     private var title: String {
         if model.sessionId != nil { return model.session?.title ?? "Новая сессия" }
@@ -25,19 +26,34 @@ struct ChatView: View {
 
     var body: some View {
         ZStack {
-            Theme.bg.ignoresSafeArea()
+            AppBackground()
             VStack(spacing: 0) {
                 if !model.online {
-                    HStack(spacing: 6) {
-                        Image(systemName: "wifi.exclamationmark")
-                        Text("Соединение с сервером потеряно. Переподключаемся…")
-                        Spacer()
+                    Button {
+                        Task {
+                            await model.checkHealth()
+                            if model.online { await model.loadSessions() }
+                        }
+                    } label: {
+                        HStack(spacing: 9) {
+                            ProgressView().scaleEffect(0.55).frame(width: 14, height: 14)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("Нет соединения с сервером").font(.footnote.weight(.semibold))
+                                Text("Проверяем связь и переподключаемся…").font(.caption2).opacity(0.85)
+                            }
+                            Spacer()
+                            Text("Повторить").font(.caption.weight(.bold)).padding(.horizontal, 10).padding(.vertical, 6).background(Color.white.opacity(0.1)).clipShape(Capsule())
+                        }
+                        .foregroundColor(Color(red: 1, green: 0.86, blue: 0.89))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9)
+                        .background(Theme.pink.opacity(0.14))
+                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Theme.pink.opacity(0.28), lineWidth: 1))
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .padding(.horizontal, 10)
+                        .padding(.top, 6)
                     }
-                    .font(.caption)
-                    .foregroundColor(Color(red: 1, green: 0.76, blue: 0.8))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 9)
-                    .background(Theme.pink.opacity(0.13))
+                    .buttonStyle(.plain)
                 }
                 messagesList
                 composer
@@ -47,19 +63,27 @@ struct ChatView: View {
         .toolbar {
             ToolbarItem(placement: .navigationBarLeading) {
                 Button { showSessions = true } label: {
-                    Image(systemName: "sidebar.left").font(.system(size: 17, weight: .semibold)).foregroundColor(Theme.text)
+                    Image(systemName: "sidebar.left")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundColor(Theme.text)
+                        .frame(width: 36, height: 36)
+                        .background(Theme.surface2.opacity(0.9))
+                        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(Theme.border, lineWidth: 1))
+                        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
                 }
             }
             ToolbarItem(placement: .principal) {
-                VStack(spacing: 1) {
+                VStack(spacing: 2) {
                     Text(title)
-                        .font(.system(size: 16, weight: .bold))
+                        .font(.system(size: 16, weight: .bold, design: .rounded))
                         .foregroundColor(Theme.text)
                         .lineLimit(1)
                     HStack(spacing: 5) {
-                        if model.busy { ProgressView().scaleEffect(0.55).frame(width: 10, height: 10) }
+                        Circle()
+                            .fill(!model.online ? Theme.pink : (model.busy ? Theme.accentLight : Theme.green))
+                            .frame(width: 6, height: 6)
                         Text(subtitle)
-                            .font(.system(size: 11.5))
+                            .font(.system(size: 11.5, weight: .medium))
                             .foregroundColor(!model.online ? Theme.pink : (model.busy ? Theme.accentLight : Theme.muted))
                             .lineLimit(1)
                     }
@@ -69,15 +93,25 @@ struct ChatView: View {
             ToolbarItemGroup(placement: .navigationBarTrailing) {
                 Menu {
                     Button { showSettings = true } label: { Label("Сервер и настройки", systemImage: "gearshape") }
+                    Button { showModelPicker = true } label: { Label("Выбрать модель", systemImage: "cpu") }
                     Button { Task { await model.loadSessions() } } label: { Label("Обновить сессии", systemImage: "arrow.clockwise") }
                 } label: {
-                    Image(systemName: "ellipsis.circle").font(.system(size: 17, weight: .semibold)).foregroundColor(Theme.text)
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundColor(Theme.text)
+                        .frame(width: 36, height: 36)
+                        .background(Theme.surface2.opacity(0.9))
+                        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(Theme.border, lineWidth: 1))
+                        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
                 }
                 Button { model.newChat() } label: {
-                    Image(systemName: "square.and.pencil").font(.system(size: 16, weight: .bold)).foregroundColor(Theme.accentLight)
-                        .frame(width: 36, height: 34)
-                        .background(Theme.accent.opacity(0.14))
+                    Image(systemName: "plus")
+                        .font(.system(size: 16, weight: .heavy))
+                        .foregroundColor(.white)
+                        .frame(width: 36, height: 36)
+                        .background(Theme.accentGradient)
                         .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        .shadow(color: Theme.accent.opacity(0.4), radius: 8, y: 3)
                 }
             }
         }
@@ -151,68 +185,83 @@ struct ChatView: View {
                 .buttonStyle(.plain)
             }
 
-            HStack(alignment: .bottom, spacing: 4) {
-                TextField("Спросите что угодно…", text: $draft, axis: .vertical)
-                    .lineLimit(1...5)
-                    .font(.system(size: 16))
-                    .foregroundColor(Theme.text)
-                    .tint(Theme.accentLight)
-                    .padding(.leading, 12)
-                    .padding(.vertical, 10)
-                if model.busy {
-                    Button { model.interrupt() } label: {
-                        Image(systemName: "stop.fill")
-                            .font(.system(size: 12, weight: .bold))
-                            .foregroundColor(Color(red: 1, green: 0.76, blue: 0.8))
-                            .frame(width: 40, height: 40)
-                            .background(Theme.pink.opacity(0.15))
+            VStack(spacing: 6) {
+                HStack(alignment: .bottom, spacing: 4) {
+                    TextField("Напишите агенту…", text: $draft, axis: .vertical)
+                        .lineLimit(1...5)
+                        .font(.system(size: 16))
+                        .foregroundColor(Theme.text)
+                        .tint(Theme.accentLight)
+                        .focused($inputFocused)
+                        .padding(.leading, 14)
+                        .padding(.vertical, 11)
+                    if model.busy {
+                        Button { model.interrupt() } label: {
+                            Image(systemName: "stop.fill")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundColor(Color(red: 1, green: 0.78, blue: 0.82))
+                                .frame(width: 40, height: 40)
+                                .background(Theme.pink.opacity(0.16))
+                                .clipShape(Circle())
+                                .overlay(Circle().stroke(Theme.pink.opacity(0.32), lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    Button(action: sendDraft) {
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 17, weight: .heavy))
+                            .foregroundColor(.white)
+                            .frame(width: 42, height: 42)
+                            .background(Theme.accentGradient)
                             .clipShape(Circle())
-                            .overlay(Circle().stroke(Theme.pink.opacity(0.3), lineWidth: 1))
+                            .shadow(color: Theme.accent.opacity(canSend ? 0.5 : 0), radius: 10, y: 4)
+                            .opacity(canSend ? 1 : 0.32)
                     }
                     .buttonStyle(.plain)
+                    .disabled(!canSend)
+                    .padding(.trailing, 4)
+                    .padding(.bottom, 3)
                 }
-                Button(action: sendDraft) {
-                    Image(systemName: "arrow.up")
-                        .font(.system(size: 17, weight: .bold))
-                        .foregroundColor(.white)
-                        .frame(width: 40, height: 40)
-                        .background(Theme.accentGradient)
-                        .clipShape(Circle())
-                        .opacity(canSend ? 1 : 0.35)
-                }
-                .buttonStyle(.plain)
-                .disabled(!canSend)
-                .padding(.trailing, 4)
-                .padding(.bottom, 3)
-            }
-            .background(
-                RoundedRectangle(cornerRadius: 23, style: .continuous)
-                    .fill(Theme.surface2)
-                    .overlay(RoundedRectangle(cornerRadius: 23, style: .continuous).stroke(Theme.borderStrong, lineWidth: 1))
-            )
+                .background(
+                    RoundedRectangle(cornerRadius: 25, style: .continuous)
+                        .fill(LinearGradient(colors: [Color(red: 0.12, green: 0.105, blue: 0.185), Color(red: 0.086, green: 0.075, blue: 0.137)], startPoint: .top, endPoint: .bottom))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 25, style: .continuous)
+                                .stroke(inputFocused ? Theme.accent.opacity(0.65) : Theme.borderStrong, lineWidth: inputFocused ? 1.5 : 1)
+                        )
+                        .shadow(color: .black.opacity(0.35), radius: 14, y: 6)
+                )
 
-            HStack(spacing: 8) {
-                Menu {
-                    ForEach(model.agents) { a in
-                        Button { model.selectAgent(a.id) } label: {
-                            Label(a.name ?? a.id, systemImage: (model.currentAgent ?? model.agents.first?.id) == a.id ? "checkmark" : "person")
+                HStack(spacing: 8) {
+                    Menu {
+                        ForEach(model.agents) { a in
+                            Button { model.selectAgent(a.id) } label: {
+                                Label(a.name ?? a.id, systemImage: (model.currentAgent ?? model.agents.first?.id) == a.id ? "checkmark" : "person")
+                            }
                         }
+                    } label: {
+                        ChipLabel(icon: "person.fill", text: model.agentName(model.currentAgent))
                     }
-                } label: {
-                    ChipLabel(text: model.agentName(model.currentAgent))
+                    Button { showModelPicker = true } label: {
+                        ChipLabel(icon: "cpu", text: model.modelName(model.currentModel ?? model.defaultModel))
+                    }
+                    .buttonStyle(.plain)
+                    Spacer()
+                    Text("OpenCode")
+                        .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                        .tracking(0.8)
+                        .foregroundColor(Theme.faint)
                 }
-                Button { showModelPicker = true } label: {
-                    ChipLabel(text: model.modelName(model.currentModel ?? model.defaultModel))
-                }
-                .buttonStyle(.plain)
-                Spacer()
+                .padding(.horizontal, 2)
+                .padding(.bottom, 2)
             }
-            .padding(.horizontal, 2)
-            .padding(.bottom, 2)
         }
         .padding(.horizontal, 10)
-        .padding(.top, 6)
-        .background(Theme.bg)
+        .padding(.top, 8)
+        .background(
+            LinearGradient(colors: [Theme.bg.opacity(0), Theme.bg.opacity(0.96), Theme.bg], startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea(edges: .bottom)
+        )
     }
 
     private func sendDraft() {
@@ -223,18 +272,22 @@ struct ChatView: View {
 }
 
 struct ChipLabel: View {
+    var icon: String? = nil
     let text: String
 
     var body: some View {
-        HStack(spacing: 4) {
-            Text(text).font(.system(size: 12.5, weight: .medium)).lineLimit(1)
-            Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).foregroundColor(Theme.faint)
+        HStack(spacing: 5) {
+            if let icon {
+                Image(systemName: icon).font(.system(size: 10.5, weight: .semibold)).foregroundColor(Theme.accentLight)
+            }
+            Text(text).font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
+            Image(systemName: "chevron.down").font(.system(size: 8.5, weight: .bold)).foregroundColor(Theme.faint)
         }
-        .foregroundColor(Color(red: 0.79, green: 0.765, blue: 0.88))
+        .foregroundColor(Color(red: 0.82, green: 0.8, blue: 0.92))
         .padding(.horizontal, 11)
         .padding(.vertical, 7)
-        .background(Theme.surface)
-        .overlay(RoundedRectangle(cornerRadius: 999).stroke(Theme.border, lineWidth: 1))
+        .background(Theme.surface.opacity(0.95))
+        .overlay(Capsule().stroke(Theme.borderStrong, lineWidth: 1))
         .clipShape(Capsule())
     }
 }
@@ -300,11 +353,12 @@ struct UserBubble: View {
                     }
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
+            .padding(.horizontal, 15)
+            .padding(.vertical, 11)
             .background(Theme.bubbleGradient)
-            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .shadow(color: Color(red: 0.3, green: 0.11, blue: 0.58).opacity(0.35), radius: 10, y: 4)
+            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 1))
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .shadow(color: Color(red: 0.3, green: 0.11, blue: 0.58).opacity(0.35), radius: 12, y: 5)
         }
     }
 }
@@ -320,9 +374,32 @@ struct AssistantBubble: View {
     @EnvironmentObject var model: AppModel
     let msg: ChatMessage
 
+    private var headerText: String? {
+        let ref = msg.model ?? model.streaming[msg.id]?.model
+        let agent = msg.agent ?? model.streaming[msg.id]?.agent
+        if ref == nil && agent == nil { return nil }
+        let parts = [agent.map { model.agentName($0) }, ref.map { model.modelName($0) }].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
     var body: some View {
         let items = model.displayItems(for: msg)
-        VStack(alignment: .leading, spacing: 8) {
+        let streaming = model.isStreaming(msg)
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 7) {
+                LogoBadge(size: 20)
+                Text(headerText ?? "OpenCode")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundColor(Theme.muted)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if streaming {
+                    HStack(spacing: 5) {
+                        ProgressView().scaleEffect(0.5).frame(width: 11, height: 11)
+                        Text("отвечает…").font(.system(size: 10.5, weight: .medium)).foregroundColor(Theme.accentLight)
+                    }
+                }
+            }
             ForEach(Array(items.enumerated()), id: \.offset) { pair in
                 itemView(pair.element)
             }
@@ -337,14 +414,18 @@ struct AssistantBubble: View {
                     .clipShape(RoundedRectangle(cornerRadius: 10))
             }
         }
-        .padding(12)
+        .padding(13)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.surface)
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(model.isStreaming(msg) ? Theme.accent.opacity(0.32) : Theme.border, lineWidth: 1)
+        .background(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(LinearGradient(colors: [Color(red: 0.098, green: 0.086, blue: 0.153), Theme.surface], startPoint: .topLeading, endPoint: .bottomTrailing))
         )
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(streaming ? Theme.accent.opacity(0.38) : Theme.border, lineWidth: 1)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
     }
 
     @ViewBuilder
@@ -357,7 +438,10 @@ struct AssistantBubble: View {
         case .tool(let tool):
             ToolCardView(tool: tool)
         case .placeholder:
-            TypingDots()
+            HStack(spacing: 8) {
+                TypingDots()
+                Text("Агент думает…").font(.caption).foregroundColor(Theme.muted)
+            }
         }
     }
 }
@@ -374,14 +458,17 @@ struct ReasoningView: View {
             } label: {
                 HStack(spacing: 7) {
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 10, weight: .bold))
+                        .font(.system(size: 9.5, weight: .bold))
                         .foregroundColor(Theme.faint)
                         .rotationEffect(.degrees(expanded ? 90 : 0))
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundColor(Theme.accentLight.opacity(0.85))
                     if thinking {
-                        ProgressView().scaleEffect(0.55).frame(width: 12, height: 12)
+                        ProgressView().scaleEffect(0.5).frame(width: 11, height: 11)
                     }
                     Text(thinking ? "Размышляет…" : "Размышления")
-                        .font(.system(size: 12.5))
+                        .font(.system(size: 12.5, weight: .medium))
                         .foregroundColor(Theme.muted)
                     Spacer()
                 }
@@ -393,16 +480,16 @@ struct ReasoningView: View {
             if expanded {
                 Text(text)
                     .font(Theme.mono)
-                    .foregroundColor(Color(red: 0.66, green: 0.64, blue: 0.76))
-                    .lineSpacing(3)
+                    .foregroundColor(Color(red: 0.69, green: 0.67, blue: 0.79))
+                    .lineSpacing(3.5)
                     .padding(.horizontal, 12)
-                    .padding(.bottom, 10)
+                    .padding(.bottom, 11)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .background(Color.white.opacity(0.03))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.border, lineWidth: 1))
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(Color.white.opacity(0.035))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Theme.border, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 }
 
@@ -415,22 +502,35 @@ struct ToolCardView: View {
             Button {
                 withAnimation(.easeInOut(duration: 0.15)) { expanded.toggle() }
             } label: {
-                HStack(spacing: 7) {
-                    Image(systemName: "terminal")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(Theme.muted)
-                    Text(tool.name)
-                        .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                        .foregroundColor(Theme.accentLight)
-                    Text(tool.summary)
-                        .font(.system(size: 12, design: .monospaced))
-                        .foregroundColor(Theme.muted)
-                        .lineLimit(1)
+                HStack(spacing: 8) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(Theme.accent.opacity(0.16))
+                            .frame(width: 28, height: 28)
+                        Image(systemName: toolIcon(tool.name))
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(Theme.accentLight)
+                    }
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(tool.name)
+                            .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                            .foregroundColor(Theme.accentLight)
+                        if !tool.summary.isEmpty {
+                            Text(tool.summary)
+                                .font(.system(size: 11.5, design: .monospaced))
+                                .foregroundColor(Theme.muted)
+                                .lineLimit(1)
+                        }
+                    }
                     Spacer(minLength: 4)
                     statusView
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9.5, weight: .bold))
+                        .foregroundColor(Theme.faint)
+                        .rotationEffect(.degrees(expanded ? 90 : 0))
                 }
                 .padding(.horizontal, 10)
-                .padding(.vertical, 9)
+                .padding(.vertical, 8)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -454,9 +554,20 @@ struct ToolCardView: View {
                 .padding(.vertical, 10)
             }
         }
-        .background(Color(red: 0.051, green: 0.043, blue: 0.082))
-        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(Theme.border, lineWidth: 1))
-        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .background(Color(red: 0.047, green: 0.04, blue: 0.078))
+        .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).stroke(Theme.border, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+    }
+
+    private func toolIcon(_ name: String) -> String {
+        let n = name.lowercased()
+        if n.contains("shell") || n.contains("bash") || n.contains("exec") || n.contains("terminal") || n.contains("command") { return "terminal.fill" }
+        if n.contains("write") || n.contains("edit") || n.contains("patch") || n.contains("apply") { return "square.and.pencil" }
+        if n.contains("read") { return "doc.text.fill" }
+        if n.contains("glob") || n.contains("list") || n.contains("find") || n.contains("dir") { return "folder.fill" }
+        if n.contains("grep") || n.contains("search") || n.contains("web") || n.contains("fetch") { return "magnifyingglass" }
+        if n.contains("task") || n.contains("agent") { return "person.2.fill" }
+        return "wrench.and.screwdriver.fill"
     }
 
     @ViewBuilder
@@ -545,40 +656,71 @@ struct EmptyChatView: View {
     @EnvironmentObject var model: AppModel
     let onSuggest: (String) -> Void
 
-    private let suggestions = [
-        "Расскажи, что находится в этом проекте",
-        "Предложи план улучшений для этого проекта",
-        "Проверь код на ошибки и исправь их",
+    private let suggestions: [(icon: String, title: String, subtitle: String, prompt: String)] = [
+        ("folder.fill", "Что в проекте?", "Краткий обзор рабочей папки", "Расскажи, что находится в этом проекте"),
+        ("sparkles", "План улучшений", "Идеи, что можно улучшить", "Предложи план улучшений для этого проекта"),
+        ("ladybug.fill", "Проверить код", "Найти и исправить ошибки", "Проверь код на ошибки и исправь их"),
     ]
 
     var body: some View {
-        VStack(spacing: 14) {
-            LogoBadge(size: 62)
-                .padding(.bottom, 4)
-            Text("Чем помочь?")
-                .font(.system(size: 22, weight: .bold))
-                .foregroundColor(Theme.text)
-            Text("Спросите что угодно или попросите агента изменить код. Рабочая папка: \(model.project?.displayName ?? "проект").")
-                .font(.footnote)
-                .foregroundColor(Theme.muted)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 16)
-            VStack(spacing: 8) {
-                ForEach(suggestions, id: \.self) { s in
-                    Button { onSuggest(s) } label: {
-                        Text(s)
-                            .font(.system(size: 13))
-                            .foregroundColor(Color(red: 0.85, green: 0.83, blue: 0.94))
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 10)
-                            .background(Theme.surface)
-                            .overlay(Capsule().stroke(Theme.borderStrong, lineWidth: 1))
-                            .clipShape(Capsule())
+        VStack(spacing: 16) {
+            ZStack {
+                Circle()
+                    .fill(Theme.accent.opacity(0.22))
+                    .frame(width: 132, height: 132)
+                    .blur(radius: 26)
+                LogoBadge(size: 68)
+            }
+            .padding(.bottom, 2)
+
+            VStack(spacing: 6) {
+                Text("Чем помочь?")
+                    .font(.system(size: 24, weight: .heavy, design: .rounded))
+                    .foregroundColor(Theme.text)
+                Text("Спросите что угодно или попросите агента изменить код.\nРабочая папка: \(model.project?.displayName ?? "проект")")
+                    .font(.footnote)
+                    .foregroundColor(Theme.muted)
+                    .multilineTextAlignment(.center)
+                    .lineSpacing(2)
+                    .padding(.horizontal, 18)
+            }
+
+            VStack(spacing: 9) {
+                ForEach(suggestions, id: \.title) { s in
+                    Button { onSuggest(s.prompt) } label: {
+                        HStack(spacing: 11) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(Theme.accent.opacity(0.16))
+                                    .frame(width: 36, height: 36)
+                                Image(systemName: s.icon)
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundColor(Theme.accentLight)
+                            }
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(s.title)
+                                    .font(.system(size: 14.5, weight: .semibold))
+                                    .foregroundColor(Theme.text)
+                                Text(s.subtitle)
+                                    .font(.system(size: 12))
+                                    .foregroundColor(Theme.muted)
+                            }
+                            Spacer()
+                            Image(systemName: "arrow.up.right")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundColor(Theme.faint)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .background(Theme.surface.opacity(0.92))
+                        .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(Theme.border, lineWidth: 1))
+                        .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
                     }
                     .buttonStyle(.plain)
                 }
             }
-            .padding(.top, 4)
+            .padding(.horizontal, 6)
+            .padding(.top, 2)
         }
         .frame(maxWidth: .infinity)
     }

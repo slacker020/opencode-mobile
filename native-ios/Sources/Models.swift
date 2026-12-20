@@ -298,6 +298,8 @@ struct ChatMessage: Identifiable {
     var shellOutput: String?
     var shellStatus: String?
     var exitCode: String?
+    var model: ModelRef?
+    var agent: String?
     var createdAt: Double = 0
 
     var isUser: Bool { type == "user" }
@@ -342,6 +344,8 @@ func parseMessages(_ raw: [JSONValue]) -> [ChatMessage] {
                 }
             }
         case "assistant":
+            m.model = decodeModelRef(v["model"])
+            m.agent = v["agent"]?.string
             if let blocks = v["content"]?.array {
                 for b in blocks {
                     let t = b["type"]?.string ?? ""

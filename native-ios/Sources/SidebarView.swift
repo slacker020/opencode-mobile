@@ -8,101 +8,47 @@ struct SessionsSheet: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                Section {
-                    Button { showProjects = true } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: "folder")
-                                .font(.system(size: 16, weight: .semibold))
-                                .foregroundColor(Theme.accentLight)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(model.project?.displayName ?? "Проект")
-                                    .font(.system(size: 15, weight: .semibold))
-                                    .foregroundColor(Theme.text)
-                                Text(model.project?.canonical ?? "")
-                                    .font(.caption2)
-                                    .foregroundColor(Theme.muted)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                            }
+            ZStack {
+                AppBackground()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        serverCard
+                        projectCard
+                        HStack(alignment: .center) {
+                            Text("СЕССИИ")
+                                .font(.system(size: 11, weight: .bold))
+                                .tracking(0.8)
+                                .foregroundColor(Theme.faint)
                             Spacer()
-                            Image(systemName: "chevron.up.chevron.down")
-                                .font(.caption.weight(.semibold))
-                                .foregroundColor(Theme.muted)
-                        }
-                        .padding(.vertical, 4)
-                    }
-                    .buttonStyle(.plain)
-                    .listRowBackground(Theme.surface2)
-                }
-
-                Section {
-                    if model.sessions.isEmpty {
-                        Text("Сессий пока нет. Начните новый чат.")
-                            .font(.subheadline)
-                            .foregroundColor(Theme.muted)
-                            .frame(maxWidth: .infinity, alignment: .center)
-                            .padding(.vertical, 18)
-                            .listRowBackground(Color.clear)
-                    } else {
-                        ForEach(model.sessions) { s in
                             Button {
-                                Task {
-                                    await model.openSession(s.id)
-                                    dismiss()
-                                }
+                                model.newChat()
+                                dismiss()
                             } label: {
-                                HStack(spacing: 10) {
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text(s.title ?? "Новая сессия")
-                                            .font(.system(size: 15, weight: .medium))
-                                            .foregroundColor(Theme.text)
-                                            .lineLimit(1)
-                                        HStack(spacing: 5) {
-                                            if model.activeIDs.contains(s.id) {
-                                                Circle().fill(Theme.cyan).frame(width: 6, height: 6)
-                                            }
-                                            Text(relativeTime(s.time?.updated ?? s.time?.created))
-                                                .font(.system(size: 11.5))
-                                                .foregroundColor(Theme.muted)
-                                        }
-                                    }
-                                    Spacer()
-                                    if model.sessionId == s.id {
-                                        Image(systemName: "checkmark.circle.fill")
-                                            .foregroundColor(Theme.accentLight)
-                                    }
-                                }
-                                .contentShape(Rectangle())
+                                Label("Новая", systemImage: "plus")
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .foregroundColor(Theme.accentLight)
                             }
                             .buttonStyle(.plain)
-                            .listRowBackground(Theme.surface)
-                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                Button(role: .destructive) {
-                                    Task { await model.deleteSession(s.id) }
-                                } label: {
-                                    Label("Удалить", systemImage: "trash")
+                        }
+                        .padding(.horizontal, 4)
+                        .padding(.top, 4)
+
+                        if model.sessions.isEmpty {
+                            emptySessions
+                        } else {
+                            VStack(spacing: 8) {
+                                ForEach(model.sessions) { s in
+                                    sessionRow(s)
                                 }
                             }
                         }
                     }
-                } header: {
-                    HStack {
-                        Text("Сессии")
-                        Spacer()
-                        Button("+ Новая") {
-                            model.newChat()
-                            dismiss()
-                        }
-                        .font(.caption.weight(.semibold))
-                        .foregroundColor(Theme.accentLight)
-                        .textCase(nil)
-                    }
+                    .padding(.horizontal, 14)
+                    .padding(.top, 6)
+                    .padding(.bottom, 24)
                 }
+                .refreshable { await model.loadSessions() }
             }
-            .listStyle(.insetGrouped)
-            .scrollContentBackground(.hidden)
-            .background(Theme.bg.ignoresSafeArea())
             .navigationTitle("OpenCode")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -110,36 +56,192 @@ struct SessionsSheet: View {
                     Button("Закрыть") { dismiss() }.foregroundColor(Theme.accentLight)
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    Button { model.newChat(); dismiss() } label: {
-                        Image(systemName: "square.and.pencil").font(.system(size: 16, weight: .semibold))
+                    Button { showSettings = true } label: {
+                        Image(systemName: "gearshape.fill").font(.system(size: 15, weight: .semibold)).foregroundColor(Theme.text)
                     }
                 }
-            }
-            .refreshable { await model.loadSessions() }
-            .safeAreaInset(edge: .bottom) {
-                HStack(spacing: 8) {
-                    Circle()
-                        .fill(model.online ? Theme.green : Theme.pink)
-                        .frame(width: 7, height: 7)
-                    Text(model.conn?.url ?? "")
-                        .font(.system(size: 11.5))
-                        .foregroundColor(Theme.muted)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Spacer()
-                    Button("Настройки") { showSettings = true }
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundColor(Theme.accentLight)
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(.ultraThinMaterial)
-                .overlay(Divider(), alignment: .top)
             }
             .sheet(isPresented: $showProjects) { ProjectPickerSheet() }
             .sheet(isPresented: $showSettings) { SettingsSheet() }
         }
         .preferredColorScheme(.dark)
+    }
+
+    private var serverCard: some View {
+        HStack(spacing: 11) {
+            ZStack {
+                Circle().fill((model.online ? Theme.green : Theme.pink).opacity(0.18)).frame(width: 38, height: 38)
+                Circle().fill(model.online ? Theme.green : Theme.pink).frame(width: 9, height: 9)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(model.online ? "Сервер на связи" : "Нет соединения")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(Theme.text)
+                Text((model.conn?.url ?? "") + (model.serverInfo?.version.map { " · v\($0)" } ?? ""))
+                    .font(.system(size: 11.5))
+                    .foregroundColor(Theme.muted)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            Spacer(minLength: 4)
+            Button { showSettings = true } label: {
+                Image(systemName: "gearshape.fill")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(Theme.accentLight)
+                    .frame(width: 34, height: 34)
+                    .background(Theme.accent.opacity(0.14))
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(12)
+        .background(Theme.surface.opacity(0.92))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Theme.border, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    private var projectCard: some View {
+        Button { showProjects = true } label: {
+            HStack(spacing: 11) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Theme.accent.opacity(0.16))
+                        .frame(width: 36, height: 36)
+                    Image(systemName: "folder.fill")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(Theme.accentLight)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("РАБОЧАЯ ПАПКА")
+                        .font(.system(size: 9.5, weight: .bold))
+                        .tracking(0.7)
+                        .foregroundColor(Theme.faint)
+                    Text(model.project?.displayName ?? "Проект")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(Theme.text)
+                        .lineLimit(1)
+                    Text(model.project?.canonical ?? "")
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .foregroundColor(Theme.muted)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(Theme.muted)
+            }
+            .padding(12)
+            .background(Theme.surface.opacity(0.92))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Theme.border, lineWidth: 1))
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var emptySessions: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "bubble.left.and.bubble.right")
+                .font(.system(size: 24, weight: .semibold))
+                .foregroundColor(Theme.accentLight.opacity(0.85))
+            Text("Сессий пока нет")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundColor(Theme.text)
+            Text("Начните новый чат - он появится здесь.")
+                .font(.footnote)
+                .foregroundColor(Theme.muted)
+            Button {
+                model.newChat()
+                dismiss()
+            } label: {
+                Text("Новый чат")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 11)
+                    .background(Theme.accentGradient)
+                    .clipShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 4)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 26)
+        .padding(.horizontal, 16)
+        .background(Theme.surface.opacity(0.7))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Theme.border, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+
+    private func sessionRow(_ s: SessionItem) -> some View {
+        let active = model.sessionId == s.id
+        let running = model.activeIDs.contains(s.id)
+        return HStack(spacing: 8) {
+            Button {
+                Task {
+                    await model.openSession(s.id)
+                    dismiss()
+                }
+            } label: {
+                HStack(spacing: 10) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .fill(active ? Theme.accent.opacity(0.26) : Theme.surface2)
+                            .frame(width: 32, height: 32)
+                        Image(systemName: running ? "waveform" : "bubble.left.fill")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundColor(active ? Theme.accentLight : Theme.muted)
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(s.title ?? "Новая сессия")
+                            .font(.system(size: 14.5, weight: .semibold))
+                            .foregroundColor(Theme.text)
+                            .lineLimit(1)
+                        HStack(spacing: 5) {
+                            if running { Circle().fill(Theme.cyan).frame(width: 6, height: 6) }
+                            Text(relativeTime(s.time?.updated ?? s.time?.created))
+                                .font(.system(size: 11.5))
+                                .foregroundColor(Theme.muted)
+                            if let provider = s.model?.providerID, provider == "opencode-go" {
+                                Text("подписка")
+                                    .font(.system(size: 9.5, weight: .bold))
+                                    .foregroundColor(Theme.accentLight)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1.5)
+                                    .background(Theme.accent.opacity(0.2))
+                                    .clipShape(Capsule())
+                            }
+                        }
+                    }
+                    Spacer(minLength: 4)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Menu {
+                Button {
+                    Task {
+                        await model.openSession(s.id)
+                        dismiss()
+                    }
+                } label: { Label("Открыть", systemImage: "arrow.up.right.square") }
+                Button(role: .destructive) {
+                    Task { await model.deleteSession(s.id) }
+                } label: { Label("Удалить", systemImage: "trash") }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundColor(Theme.faint)
+                    .frame(width: 30, height: 30)
+                    .contentShape(Rectangle())
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 10)
+        .background(active ? Color(red: 0.125, green: 0.1, blue: 0.21) : Theme.surface.opacity(0.92))
+        .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(active ? Theme.accent.opacity(0.5) : Theme.border, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
     }
 }
 
@@ -369,7 +471,7 @@ struct FolderBrowserSheet: View {
                     .scrollDismissesKeyboard(.interactively)
                 }
             }
-            .background(Theme.bg.ignoresSafeArea())
+            .background(AppBackground())
             .navigationTitle("Выбор папки")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -505,7 +607,7 @@ struct SettingsSheet: View {
                 }
                 .padding(16)
             }
-            .background(Theme.bg.ignoresSafeArea())
+            .background(AppBackground())
             .navigationTitle("Сервер и настройки")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

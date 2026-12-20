@@ -34,6 +34,21 @@ enum Theme {
     static let mono = Font.system(size: 12.5, weight: .regular, design: .monospaced)
 }
 
+struct AppBackground: View {
+    var body: some View {
+        ZStack {
+            Theme.bg
+            LinearGradient(
+                colors: [Color(red: 0.067, green: 0.055, blue: 0.114), Theme.bg, Color(red: 0.027, green: 0.024, blue: 0.047)],
+                startPoint: .top, endPoint: .bottom
+            )
+            RadialGradient(colors: [Theme.accent.opacity(0.18), .clear], center: .init(x: 0.08, y: 0.0), startRadius: 10, endRadius: 380)
+            RadialGradient(colors: [Theme.cyan.opacity(0.07), .clear], center: .init(x: 1.0, y: 0.22), startRadius: 10, endRadius: 340)
+        }
+        .ignoresSafeArea()
+    }
+}
+
 struct LogoBadge: View {
     var size: CGFloat = 64
 

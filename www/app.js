@@ -189,6 +189,7 @@ async function onConnectSubmit(e) {
 
 function abortEvents() {
   if (sseAbort) { sseAbort.abort(); sseAbort = null; }
+  clearInterval(healthTimer);
 }
 
 function connectEvents() {
@@ -232,7 +233,26 @@ async function enterApp(force) {
     // подключение только что проверено; поток событий запускаем после загрузки данных
   }
   connectEvents();
+  startHealthPolling();
   await bootstrap();
+}
+
+// Страховка от «залипшего» баннера «нет соединения»: раз в 8 секунд проверяем /api/info,
+// даже если SSE-поток по каким-то причинам не доставил server.connected.
+let healthTimer = null;
+function startHealthPolling() {
+  clearInterval(healthTimer);
+  healthTimer = setInterval(async () => {
+    if (!api.getConn() || document.hidden) return;
+    try {
+      await api.api('/api/info', { timeout: 8000 });
+      if (!S.online) {
+        S.online = true;
+        renderStatus();
+        resync();
+      }
+    } catch {}
+  }, 8000);
 }
 
 async function bootstrap() {
