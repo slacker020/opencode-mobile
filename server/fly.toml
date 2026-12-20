@@ -4,7 +4,7 @@ app = "opencode-mobile-server"
 primary_region = "fra"
 
 [build]
-  image = "ghcr.io/anomalyco/opencode:2.6.4"
+  dockerfile = "Dockerfile"
 
 [env]
   OPENCODE_PASSWORD = "change-me-on-first-deploy"

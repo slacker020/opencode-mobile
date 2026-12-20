@@ -17,5 +17,6 @@ WORKDIR /workspace
 EXPOSE 4096
 
 # Порт берётся из PORT (его задают Render и другие PaaS), иначе 4096.
+# --cors разрешает PWA с GitHub Pages и нативному приложению Capacitor обращаться к API этого сервера.
 ENTRYPOINT []
-CMD ["sh", "-c", "exec opencode serve --hostname 0.0.0.0 --port ${PORT:-4096}"]
+CMD ["sh", "-c", "exec opencode serve --hostname 0.0.0.0 --port ${PORT:-4096} --cors https://slacker020.github.io --cors capacitor://localhost --cors https://localhost"]
