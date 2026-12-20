@@ -211,6 +211,43 @@ struct SSEEvent: Decodable {
     let data: JSONValue?
 }
 
+struct FSEntry: Decodable, Identifiable {
+    let path: String
+    let type: String
+
+    var id: String { path }
+    var cleanPath: String { path.hasSuffix("/") ? String(path.dropLast()) : path }
+    var name: String {
+        let p = cleanPath.replacingOccurrences(of: "\\", with: "/")
+        return p.split(separator: "/").last.map(String.init) ?? p
+    }
+    var isDirectory: Bool { type == "directory" }
+}
+
+func normPath(_ p: String) -> String {
+    p.replacingOccurrences(of: "\\", with: "/").trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+}
+
+func joinPath(_ dir: String, _ name: String) -> String {
+    if dir.hasSuffix("/") || dir.hasSuffix("\\") { return dir + name }
+    let sep = (dir.contains("\\") && !dir.contains("/")) ? "\\" : "/"
+    return dir + sep + name
+}
+
+func parentDirectory(_ p: String) -> String {
+    var s = p
+    while s.count > 1 && (s.hasSuffix("/") || s.hasSuffix("\\")) { s.removeLast() }
+    guard let idx = s.lastIndex(where: { $0 == "/" || $0 == "\\" }) else { return p }
+    let parent = String(s[..<idx])
+    if parent.isEmpty { return "/" }
+    if parent.count == 2, parent.hasSuffix(":") { return parent + "\\" }
+    return parent
+}
+
+func shellQuote(_ s: String) -> String {
+    "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'"
+}
+
 // MARK: - Сообщения чата
 
 struct FileAttachment: Identifiable {

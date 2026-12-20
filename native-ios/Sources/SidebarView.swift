@@ -146,38 +146,73 @@ struct SessionsSheet: View {
 struct ProjectPickerSheet: View {
     @EnvironmentObject var model: AppModel
     @Environment(\.dismiss) private var dismiss
+    @State private var showBrowser = false
 
     var body: some View {
         NavigationStack {
             List {
-                ForEach(model.projects) { p in
-                    Button {
-                        Task {
-                            await model.selectProject(p)
-                            dismiss()
+                Section {
+                    ForEach(model.projects) { p in
+                        Button {
+                            Task {
+                                await model.selectProject(p)
+                                dismiss()
+                            }
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: "folder.fill")
+                                    .font(.system(size: 15))
+                                    .foregroundColor(Theme.accentLight.opacity(0.9))
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(p.displayName)
+                                        .font(.system(size: 15, weight: .semibold))
+                                        .foregroundColor(Theme.text)
+                                    Text(p.canonical)
+                                        .font(.caption2)
+                                        .foregroundColor(Theme.muted)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                }
+                                Spacer()
+                                if model.project?.id == p.id || normPath(model.project?.canonical ?? "") == normPath(p.canonical) {
+                                    Image(systemName: "checkmark.circle.fill").foregroundColor(Theme.accentLight)
+                                }
+                            }
+                            .padding(.vertical, 4)
+                            .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
+                        .listRowBackground(Theme.surface)
+                    }
+                    Button {
+                        showBrowser = true
                     } label: {
                         HStack(spacing: 10) {
+                            Image(systemName: "folder.badge.plus")
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundColor(Theme.cyan)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(p.displayName)
+                                Text("Другая папка…")
                                     .font(.system(size: 15, weight: .semibold))
                                     .foregroundColor(Theme.text)
-                                Text(p.canonical)
+                                Text("Выбрать папку на сервере или создать новую")
                                     .font(.caption2)
                                     .foregroundColor(Theme.muted)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
                             }
                             Spacer()
-                            if model.project?.id == p.id {
-                                Image(systemName: "checkmark.circle.fill").foregroundColor(Theme.accentLight)
-                            }
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundColor(Theme.muted)
                         }
                         .padding(.vertical, 4)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .listRowBackground(Theme.surface)
+                    .listRowBackground(Theme.surface2)
+                } header: {
+                    Text("Рабочая папка")
+                } footer: {
+                    Text("Агент работает с файлами внутри выбранной папки. Новые папки создаются прямо на сервере.")
                 }
             }
             .listStyle(.insetGrouped)
@@ -190,8 +225,237 @@ struct ProjectPickerSheet: View {
                     Button("Готово") { dismiss() }.foregroundColor(Theme.accentLight)
                 }
             }
+            .sheet(isPresented: $showBrowser) {
+                FolderBrowserSheet(start: model.project?.canonical ?? model.defaultDirectory ?? "/") {
+                    showBrowser = false
+                    dismiss()
+                }
+            }
         }
         .preferredColorScheme(.dark)
+    }
+}
+
+struct FolderBrowserSheet: View {
+    @EnvironmentObject var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    let onDone: () -> Void
+
+    @State private var currentDir: String
+    @State private var folders: [FSEntry] = []
+    @State private var loading = true
+    @State private var errorText: String?
+    @State private var showNewFolder = false
+    @State private var newName = ""
+    @State private var creating = false
+
+    init(start: String, onDone: @escaping () -> Void) {
+        let s = start.isEmpty ? "/" : start
+        _currentDir = State(initialValue: s)
+        self.onDone = onDone
+    }
+
+    private var parent: String { parentDirectory(currentDir) }
+    private var canGoUp: Bool { parent != currentDir }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    Button { load(parent) } label: {
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundColor(Theme.text)
+                            .frame(width: 36, height: 36)
+                            .background(Theme.surface2)
+                            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.border, lineWidth: 1))
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!canGoUp)
+                    .opacity(canGoUp ? 1 : 0.35)
+
+                    HStack(spacing: 6) {
+                        Image(systemName: "folder.fill").foregroundColor(Theme.accentLight)
+                        Text(currentDir)
+                            .font(.system(size: 13, design: .monospaced))
+                            .foregroundColor(Theme.text)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                    .padding(.horizontal, 10)
+                    .frame(height: 36)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Theme.surface)
+                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.border, lineWidth: 1))
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                }
+                .padding(.horizontal, 14)
+                .padding(.top, 8)
+                .padding(.bottom, 8)
+
+                Divider().overlay(Theme.border)
+
+                if loading {
+                    Spacer()
+                    ProgressView().tint(Theme.accentLight)
+                    Spacer()
+                } else if let err = errorText {
+                    Spacer()
+                    VStack(spacing: 10) {
+                        Image(systemName: "exclamationmark.triangle.fill").font(.title2).foregroundColor(Theme.pink)
+                        Text(err).font(.footnote).foregroundColor(Color(red: 1, green: 0.76, blue: 0.8)).multilineTextAlignment(.center)
+                        Button("Повторить") { load(currentDir) }
+                            .font(.footnote.weight(.semibold)).foregroundColor(Theme.accentLight)
+                        Button("На уровень выше") { load(parent) }
+                            .font(.footnote.weight(.semibold)).foregroundColor(Theme.muted)
+                            .opacity(canGoUp ? 1 : 0)
+                    }
+                    .padding(24)
+                    Spacer()
+                } else {
+                    ScrollView {
+                        LazyVStack(spacing: 0) {
+                            if folders.isEmpty {
+                                Text("Подпапок нет. Можно выбрать эту папку или создать новую.")
+                                    .font(.footnote)
+                                    .foregroundColor(Theme.muted)
+                                    .multilineTextAlignment(.center)
+                                    .padding(.vertical, 30)
+                                    .padding(.horizontal, 18)
+                            }
+                            ForEach(folders) { f in
+                                Button { load(joinPath(currentDir, f.name)) } label: {
+                                    HStack(spacing: 11) {
+                                        Image(systemName: "folder.fill")
+                                            .font(.system(size: 17))
+                                            .foregroundColor(Theme.accentLight.opacity(0.9))
+                                        Text(f.name)
+                                            .font(.system(size: 15, weight: .medium))
+                                            .foregroundColor(Theme.text)
+                                            .lineLimit(1)
+                                        Spacer()
+                                        Image(systemName: "chevron.right")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundColor(Theme.faint)
+                                    }
+                                    .padding(.horizontal, 16)
+                                    .padding(.vertical, 12)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                Divider().overlay(Theme.border).padding(.leading, 44)
+                            }
+                            Button {
+                                newName = ""
+                                showNewFolder = true
+                            } label: {
+                                HStack(spacing: 11) {
+                                    Image(systemName: "folder.badge.plus")
+                                        .font(.system(size: 17))
+                                        .foregroundColor(Theme.cyan)
+                                    Text("Новая папка…")
+                                        .font(.system(size: 15, weight: .semibold))
+                                        .foregroundColor(Theme.cyan)
+                                    Spacer()
+                                }
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 14)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .scrollDismissesKeyboard(.interactively)
+                }
+            }
+            .background(Theme.bg.ignoresSafeArea())
+            .navigationTitle("Выбор папки")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button("Отмена") { dismiss() }.foregroundColor(Theme.accentLight)
+                }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button {
+                        newName = ""
+                        showNewFolder = true
+                    } label: {
+                        Image(systemName: "folder.badge.plus").font(.system(size: 16, weight: .semibold))
+                    }
+                    .disabled(loading || creating)
+                }
+            }
+            .safeAreaInset(edge: .bottom) {
+                Button {
+                    Task {
+                        let dir = currentDir
+                        await model.selectDirectory(dir)
+                        onDone()
+                        dismiss()
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "checkmark.circle.fill")
+                        Text("Выбрать эту папку").font(.system(size: 16, weight: .bold))
+                    }
+                    .foregroundColor(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 15)
+                    .background(Theme.accentGradient)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .shadow(color: Color(red: 0.43, green: 0.16, blue: 0.85).opacity(0.3), radius: 12, y: 5)
+                }
+                .buttonStyle(.plain)
+                .disabled(loading || creating)
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 10)
+                .background(Theme.bg.opacity(0.96))
+            }
+            .alert("Новая папка", isPresented: $showNewFolder) {
+                TextField("Имя папки", text: $newName)
+                Button("Создать") {
+                    Task { await createFolder() }
+                }
+                Button("Отмена", role: .cancel) {}
+            } message: {
+                Text("Папка будет создана в \(currentDir)")
+            }
+        }
+        .preferredColorScheme(.dark)
+        .onAppear {
+            if loading { load(currentDir) }
+        }
+    }
+
+    private func load(_ dir: String) {
+        loading = true
+        errorText = nil
+        Task { @MainActor in
+            do {
+                let items = try await model.listFolders(dir)
+                folders = items
+                currentDir = dir
+                loading = false
+            } catch {
+                errorText = friendlyError(error)
+                loading = false
+            }
+        }
+    }
+
+    private func createFolder() async {
+        let name = newName
+        creating = true
+        do {
+            let target = try await model.createFolder(in: currentDir, name: name)
+            model.showToast("Папка создана: \(target)")
+            load(currentDir)
+        } catch {
+            model.showToast(friendlyError(error))
+        }
+        creating = false
     }
 }
 

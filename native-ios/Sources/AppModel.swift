@@ -25,6 +25,7 @@ final class AppModel: ObservableObject {
     // Данные
     @Published var projects: [Project] = []
     @Published var project: Project?
+    @Published var defaultDirectory: String?
     @Published var sessions: [SessionItem] = []
     @Published var activeIDs: Set<String> = []
 
@@ -120,6 +121,7 @@ final class AppModel: ObservableObject {
         booting = false
         defaults.removeObject(forKey: "ocm.serverURL")
         defaults.removeObject(forKey: "ocm.projectId")
+        defaults.removeObject(forKey: "ocm.projectPath")
         defaults.removeObject(forKey: "ocm.sessionId")
         defaults.removeObject(forKey: "ocm.sessionProjectId")
         Keychain.delete(key: "password")
@@ -145,10 +147,12 @@ final class AppModel: ObservableObject {
             await loadProjects()
             var defaultDir: String?
             if let loc: LocationInfo = try? await api.send("/api/location") { defaultDir = loc.directory }
-            let norm: (String) -> String = { $0.replacingOccurrences(of: "\\", with: "/").trimmingCharacters(in: CharacterSet(charactersIn: "/")) }
+            defaultDirectory = defaultDir
             let savedId = defaults.string(forKey: "ocm.projectId")
-            let saved = projects.first { $0.id == savedId }
-            let def = defaultDir.flatMap { d in projects.first { norm($0.canonical) == norm(d) } }
+            let savedPath = defaults.string(forKey: "ocm.projectPath")
+            let savedByPath = savedPath.flatMap { sp in projects.first { normPath($0.canonical) == normPath(sp) } }
+            let saved = savedByPath ?? projects.first { $0.id == savedId }
+            let def = defaultDir.flatMap { d in projects.first { normPath($0.canonical) == normPath(d) } }
             project = saved ?? def ?? projects.first
             saveProject()
             await loadLocationData()
@@ -175,6 +179,7 @@ final class AppModel: ObservableObject {
 
     private func saveProject() {
         defaults.set(project?.id, forKey: "ocm.projectId")
+        defaults.set(project?.canonical, forKey: "ocm.projectPath")
     }
 
     func loadProjects() async {
@@ -232,8 +237,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func selectProject(_ p: Project) async {
-        guard p.id != project?.id else { return }
+    private func activateProject(_ p: Project) async {
         project = p
         saveProject()
         sessionId = nil; session = nil; messages = []; streaming = [:]; sessions = []
@@ -244,6 +248,59 @@ final class AppModel: ObservableObject {
         await loadLocationData()
         await loadSessions()
         newChat()
+    }
+
+    func selectProject(_ p: Project) async {
+        if p.id == project?.id && normPath(p.canonical) == normPath(project?.canonical ?? "") { return }
+        await activateProject(p)
+    }
+
+    func selectDirectory(_ rawPath: String) async {
+        let path = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !path.isEmpty else { return }
+        if let known = projects.first(where: { normPath($0.canonical) == normPath(path) }) {
+            await activateProject(known)
+            return
+        }
+        let p = Project(id: "dir:" + path, canonical: path, name: Project.basename(path))
+        if !projects.contains(where: { $0.id == p.id }) { projects.append(p) }
+        await activateProject(p)
+    }
+
+    // MARK: - Папки на сервере
+
+    func listFolders(_ dir: String) async throws -> [FSEntry] {
+        guard let api else { throw APIError(message: "Нет подключения к серверу", status: 0) }
+        let q = [URLQueryItem(name: "location[directory]", value: dir)]
+        let box: DataBox<[FSEntry]> = try await api.send(buildPath("/api/fs/list", q))
+        return box.data
+            .filter { $0.isDirectory && !$0.name.isEmpty && $0.name != "." && $0.name != ".." }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    func createFolder(in parent: String, name rawName: String) async throws -> String {
+        guard let api else { throw APIError(message: "Нет подключения к серверу", status: 0) }
+        let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { throw APIError(message: "Введите имя папки", status: 0) }
+        guard name != ".", name != "..", !name.contains("/"), !name.contains("\\") else {
+            throw APIError(message: "Недопустимое имя папки", status: 0)
+        }
+        let target = joinPath(parent, name)
+        struct ShellBody: Encodable { let command: String }
+        struct ShellCreated: Decodable { let id: String }
+        let q = [URLQueryItem(name: "location[directory]", value: parent)]
+        let _: DataBox<ShellCreated> = try await api.send(
+            buildPath("/api/shell", q),
+            method: "POST",
+            bodyData: try JSONEncoder().encode(ShellBody(command: "mkdir -p -- " + shellQuote(target)))
+        )
+        for _ in 0..<6 {
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            if let items = try? await listFolders(parent), items.contains(where: { $0.name == name }) {
+                return target
+            }
+        }
+        throw APIError(message: "Не удалось создать папку. Проверьте права доступа.", status: 0)
     }
 
     func checkConnection() async {
