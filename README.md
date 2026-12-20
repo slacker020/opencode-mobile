@@ -53,7 +53,9 @@ npm start          # http://localhost:4173 (и адрес в локальной 
 
 ### Render (без компьютера)
 
-Ссылка «Deploy to Render» выше создаёт сервис из `render.yaml`. Переменные `OPENCODE_PASSWORD` обязателен; `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` необязательны (можно оставить пустыми и добавить ключи позже в приложении).
+Ссылка «Deploy to Render» выше создаёт сервис из `render.yaml`. При создании Render попросит только `OPENCODE_PASSWORD` - придумайте пароль и запомните его. Бесплатные модели OpenCode доступны сразу, а ключи своих провайдеров можно добавить позже в приложении (Модель → «Подключить модель») или переменными окружения Render (`GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`).
+
+`server/Dockerfile` передаёт `--cors https://slacker020.github.io` (origin PWA) и origin'ы Capacitor (`capacitor://localhost`, `https://localhost`), поэтому приложение с GitHub Pages и iOS-сборка работают с облачным сервером без дополнительной настройки. Если вы разместите PWA на другом домене, добавьте свой `--cors <origin>` в команду запуска.
 
 ### Docker / VPS / Fly.io
 

@@ -2,7 +2,7 @@
 # Бесплатный веб-сервис (Docker). При создании Render попросит задать OPENCODE_PASSWORD -
 # это пароль, который потом вводится в приложении вместе с адресом сервиса.
 # Ключи моделей не нужны: на свежем сервере OpenCode сразу доступны бесплатные модели,
-# а свои ключи провайдеров можно добавить прямо в приложении (или переменными ниже).
+# а свои ключи провайдеров можно добавить прямо в приложении (Модель -> Подключить модель).
 services:
   - type: web
     name: opencode-cloud
@@ -15,13 +15,4 @@ services:
     autoDeploy: true
     envVars:
       - key: OPENCODE_PASSWORD
-        sync: false
-      # Необязательно: ключи своих провайдеров (можно оставить пустыми и добавить позже в приложении).
-      - key: GEMINI_API_KEY
-        sync: false
-      - key: OPENROUTER_API_KEY
-        sync: false
-      - key: ANTHROPIC_API_KEY
-        sync: false
-      - key: OPENAI_API_KEY
         sync: false
