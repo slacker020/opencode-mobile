@@ -13,3 +13,4 @@ ios/App/CapApp-SPM/.build/
 ios/App/Build/
 DerivedData/
 xcuserdata/
+native-ios/OpenCodeNative.xcodeproj/
