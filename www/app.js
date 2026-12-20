@@ -225,7 +225,12 @@ async function bootstrap() {
     if (!S.info) S.info = await api.api('/api/info', { timeout: 120000 });
     await loadProjects();
     const ui = loadUi();
-    S.project = S.projects.find((p) => p.id === ui.projectId) || S.projects[0];
+    let defaultDir = null;
+    try { const loc = await api.api('/api/location'); defaultDir = loc?.directory || null; } catch {}
+    const normPath = (p) => String(p || '').replace(/\\/g, '/').replace(/\/+$/, '');
+    const savedProject = ui.projectId ? S.projects.find((p) => p.id === ui.projectId) : null;
+    const defaultProject = defaultDir ? S.projects.find((p) => normPath(p.canonical) === normPath(defaultDir)) : null;
+    S.project = savedProject || defaultProject || S.projects[0];
     saveUi();
     await Promise.all([loadLocationData(), loadSessions()]);
     try { const a = await api.api('/api/session/active'); S.active = a.data || {}; } catch {}
@@ -254,6 +259,8 @@ function sessionExpired(msg) {
 async function loadProjects() {
   let arr = await api.api('/api/project');
   if (!Array.isArray(arr)) arr = [];
+  // Служебная папка конфигурации OpenCode (~/.config/opencode) не должна выглядеть как проект.
+  arr = arr.filter((p) => !/(^|[\\/])\.config[\\/]opencode$/i.test(String(p.canonical || '')));
   if (!arr.length) {
     const loc = await api.api('/api/location');
     arr = [{ id: loc.project?.id || 'default', canonical: loc.directory, name: basename(loc.directory), time: {} }];
