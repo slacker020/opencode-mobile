@@ -1,0 +1,10 @@
+{
+  "appId": "io.github.slacker020.opencodecloud",
+  "appName": "OpenCode Mobile",
+  "webDir": "www",
+  "backgroundColor": "#0a0910",
+  "ios": {
+    "contentInset": "never",
+    "backgroundColor": "#0a0910"
+  }
+}
