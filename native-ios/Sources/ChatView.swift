@@ -114,9 +114,16 @@ struct ChatView: View {
                         .shadow(color: Theme.accent.opacity(0.4), radius: 8, y: 3)
                 }
             }
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Готово") { hideKeyboard() }
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(Theme.accentLight)
+            }
         }
         .toolbarBackground(Theme.bg.opacity(0.97), for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
+        .simultaneousGesture(TapGesture().onEnded { hideKeyboard() })
         .sheet(isPresented: $showSessions) { SessionsSheet() }
         .sheet(isPresented: $showModelPicker) { ModelPickerSheet() }
         .sheet(isPresented: $showSettings) { SettingsSheet() }
@@ -143,7 +150,7 @@ struct ChatView: View {
                 .padding(.top, 12)
                 .padding(.bottom, 6)
             }
-            .scrollDismissesKeyboard(.interactively)
+            .scrollDismissesKeyboard(.immediately)
             .onChange(of: model.messages.count) { _ in scrollToBottom(proxy) }
             .onChange(of: model.streamTick) { _ in scrollToBottom(proxy) }
             .onChange(of: model.sessionId) { _ in

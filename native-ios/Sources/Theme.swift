@@ -1,4 +1,9 @@
 import SwiftUI
+import UIKit
+
+func hideKeyboard() {
+    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+}
 
 enum Theme {
     static let bg = Color(red: 0.039, green: 0.035, blue: 0.063)

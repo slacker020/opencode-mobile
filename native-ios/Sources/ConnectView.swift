@@ -50,8 +50,9 @@ struct ConnectView: View {
                 .padding(.horizontal, 20)
                 .padding(.bottom, 28)
             }
-            .scrollDismissesKeyboard(.interactively)
+            .scrollDismissesKeyboard(.immediately)
         }
+        .simultaneousGesture(TapGesture().onEnded { hideKeyboard() })
     }
 
     private var background: some View {

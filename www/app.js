@@ -2014,6 +2014,13 @@ function bindUI() {
   q('#sheet-close').addEventListener('click', closeSheet);
   q('#sheet').addEventListener('click', (e) => { if (e.target === q('#sheet')) closeSheet(); });
   q('#btn-settings').addEventListener('click', showSettings);
+  // Тап мимо поля ввода (по сообщениям, фону) убирает клавиатуру на телефоне.
+  document.addEventListener('pointerdown', (e) => {
+    const ae = document.activeElement;
+    if (!ae || (ae.tagName !== 'TEXTAREA' && ae.tagName !== 'INPUT')) return;
+    if (e.target.closest('.composer, .sheet-panel, .connect-card')) return;
+    ae.blur();
+  }, true);
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
     if (!q('#sheet').classList.contains('hidden')) closeSheet();

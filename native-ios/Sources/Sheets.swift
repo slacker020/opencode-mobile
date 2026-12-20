@@ -77,12 +77,20 @@ struct ModelPickerSheet: View {
                     }
                     .padding(16)
                 }
+                .scrollDismissesKeyboard(.immediately)
+                .simultaneousGesture(TapGesture().onEnded { hideKeyboard() })
             }
             .navigationTitle("Модель")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("Готово") { dismiss() }.foregroundColor(Theme.accentLight).fontWeight(.semibold)
+                }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Готово") { hideKeyboard() }
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(Theme.accentLight)
                 }
             }
         }

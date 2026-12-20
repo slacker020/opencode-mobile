@@ -487,6 +487,11 @@ struct FolderBrowserSheet: View {
                     }
                     .disabled(loading || creating)
                 }
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Готово") { hideKeyboard() }
+                        .font(.system(size: 15, weight: .semibold))
+                }
             }
             .safeAreaInset(edge: .bottom) {
                 Button {
@@ -526,6 +531,7 @@ struct FolderBrowserSheet: View {
             }
         }
         .preferredColorScheme(.dark)
+        .simultaneousGesture(TapGesture().onEnded { hideKeyboard() })
         .onAppear {
             if loading { load(currentDir) }
         }
