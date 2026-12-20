@@ -74,6 +74,7 @@ const S = {
   attachments: [],
   pendingPerms: [],
   forms: [],
+  oauth: null,
   loading: true,
   sending: false,
   stick: true,
@@ -1128,6 +1129,7 @@ function openSheet(title, node, kind) {
   renderAttention();
 }
 function closeSheet() {
+  cancelOAuth(true);
   q('#sheet').classList.add('hidden');
   q('#sheet-body').innerHTML = '';
   S.sheetKind = null;
@@ -1164,10 +1166,10 @@ async function applyModel(ref) {
     toast(e?.message || 'Не удалось сменить модель');
   }
 }
-function showModelSheet() {
+function showModelSheet(initialQuery = '') {
   const cur = S.model || S.defaultModel;
   const body = el('div');
-  body.innerHTML = `<input id="model-search" class="search" type="text" placeholder="Поиск модели…" autocomplete="off" autocapitalize="off" spellcheck="false"><div id="model-list" class="picklist"></div>`;
+  body.innerHTML = `<input id="model-search" class="search" type="text" placeholder="Поиск модели…" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(initialQuery)}"><div id="model-list" class="picklist"></div>`;
   const list = q('#model-list', body);
   const draw = (query) => {
     const ql = String(query || '').trim().toLowerCase();
@@ -1186,7 +1188,7 @@ function showModelSheet() {
       </div>`;
     }).join('');
   };
-  draw('');
+  draw(initialQuery);
   q('#model-search', body).addEventListener('input', (e) => draw(e.target.value));
   body.addEventListener('click', (e) => {
     const b = e.target.closest('button[data-model]');
@@ -1249,8 +1251,9 @@ async function showDiff() {
   }
 }
 
-/* ---------- Провайдеры и API-ключи ---------- */
-const POPULAR_PROVIDERS = ['opencode', 'google', 'openrouter', 'anthropic', 'openai', 'deepseek', 'opencode-go', 'xai', 'groq', 'mistral'];
+/* ---------- Провайдеры: API-ключи и вход по подписке (OAuth) ---------- */
+const POPULAR_PROVIDERS = ['opencode', 'openai', 'github-copilot', 'anthropic', 'google', 'google-ai-plan', 'xai', 'openrouter', 'deepseek', 'opencode-go', 'groq', 'mistral'];
+const hasMethod = (it, type) => Array.isArray(it.methods) && it.methods.some((m) => m.type === type);
 async function showProviderSheet() {
   const body = el('div');
   body.innerHTML = `<div class="sheet-empty"><span class="spinner lg"></span></div>`;
@@ -1267,9 +1270,9 @@ async function showProviderSheet() {
     }
   }
   if (S.sheetKind !== 'provider') return;
-  const usable = arr.filter((i) => Array.isArray(i.methods) && i.methods.some((m) => m.type === 'key'));
+  const usable = arr.filter((i) => hasMethod(i, 'key') || hasMethod(i, 'oauth'));
   const pinned = POPULAR_PROVIDERS.map((id) => usable.find((i) => i.id === id)).filter(Boolean);
-  body.innerHTML = `<p class="fld-desc" style="margin:0 0 10px">Выберите провайдера и вставьте API-ключ - он сохранится только на вашем сервере OpenCode.</p>
+  body.innerHTML = `<p class="fld-desc" style="margin:0 0 10px">Выберите провайдера: API-ключ или вход по подписке (ChatGPT Plus/Pro, GitHub Copilot, OpenCode Go, SuperGrok). Данные сохранятся только на вашем сервере OpenCode.</p>
     <input id="prov-search" class="search" type="text" placeholder="Поиск провайдера…" autocomplete="off" autocapitalize="off" spellcheck="false">
     <div id="prov-list" class="picklist"></div>`;
   const list = q('#prov-list', body);
@@ -1279,7 +1282,8 @@ async function showProviderSheet() {
     if (!items.length) { list.innerHTML = `<div class="sheet-empty">Провайдеры не найдены</div>`; return; }
     list.innerHTML = items.map((i) => {
       const connected = Array.isArray(i.connections) && i.connections.length > 0;
-      return `<button type="button" class="pick" data-prov="${esc(i.id)}"><span class="pick-title">${esc(i.name || i.id)}${connected ? '<span class="badge-ok">подключён</span>' : ''}</span><span class="pick-sub">${esc(i.id)}</span></button>`;
+      const kinds = [hasMethod(i, 'oauth') ? 'подписка' : '', hasMethod(i, 'key') ? 'API-ключ' : ''].filter(Boolean).join(' / ');
+      return `<button type="button" class="pick" data-prov="${esc(i.id)}"><span class="pick-title">${esc(i.name || i.id)}${connected ? '<span class="badge-ok">подключён</span>' : ''}</span><span class="pick-sub">${esc(i.id)}${kinds ? ' · ' + kinds : ''}</span></button>`;
     }).join('');
   };
   draw('');
@@ -1288,8 +1292,217 @@ async function showProviderSheet() {
     const b = e.target.closest('[data-prov]');
     if (!b) return;
     const it = usable.find((x) => x.id === b.dataset.prov);
-    if (it) showProviderKeySheet(it);
+    if (it) showProviderMethodsSheet(it);
   });
+}
+
+function showProviderMethodsSheet(it) {
+  const ms = Array.isArray(it.methods) ? it.methods : [];
+  const keyM = ms.find((m) => m.type === 'key');
+  const oauths = ms.filter((m) => m.type === 'oauth');
+  if (keyM && !oauths.length) return showProviderKeySheet(it);
+  if (!keyM && oauths.length === 1) return showOAuthFormSheet(it, oauths[0]);
+  if (!keyM && !oauths.length) return toast('У этого провайдера нет подходящего способа входа', 3000);
+  const body = el('div', 'picklist');
+  let html = `<p class="fld-desc" style="margin:0 0 8px">${esc(it.name || it.id)}: выберите способ подключения.</p>`;
+  if (keyM) html += `<button type="button" class="pick" data-m="key"><span class="pick-title">${esc(keyM.label || 'API-ключ')}</span><span class="pick-sub">Ключ из кабинета провайдера, оплата по токенам</span></button>`;
+  oauths.forEach((m, i) => {
+    html += `<button type="button" class="pick" data-oauth="${i}"><span class="pick-title">${esc(m.label || m.id || 'Войти через браузер')}</span><span class="pick-sub">Вход в аккаунт - используется ваша подписка</span></button>`;
+  });
+  html += `<button type="button" class="pick" data-back><span class="pick-title">← Назад к провайдерам</span></button>`;
+  body.innerHTML = html;
+  body.addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.hasAttribute('data-back')) return showProviderSheet();
+    if (b.dataset.m === 'key') return showProviderKeySheet(it);
+    if (b.dataset.oauth !== undefined) return showOAuthFormSheet(it, oauths[Number(b.dataset.oauth)]);
+  });
+  openSheet(it.name || 'Провайдер', body, 'provider-methods');
+}
+
+function collectAnswers(fields, root) {
+  const answer = {};
+  for (const fld of fields) {
+    if (!fld || fld.hidden || !fld.key || fld.type === 'external') continue;
+    const wrap = qa('.fld[data-field]', root).find((w) => w.dataset.field === fld.key);
+    if (!wrap || wrap.classList.contains('hidden')) continue;
+    const title = fld.title || fld.key;
+    if (fld.type === 'boolean') {
+      answer[fld.key] = !!wrap.querySelector('input[type=checkbox]')?.checked;
+    } else if (fld.type === 'number' || fld.type === 'integer') {
+      const v = wrap.querySelector('input')?.value.trim() ?? '';
+      if (v === '') { if (fld.required) return { error: `Заполните поле «${title}»` }; continue; }
+      const n = Number(v);
+      if (Number.isNaN(n)) return { error: `Поле «${title}» должно быть числом` };
+      answer[fld.key] = n;
+    } else if (fld.type === 'multiselect') {
+      const vals = [...wrap.querySelectorAll('input:checked')].map((x) => x.value);
+      if (fld.required && !vals.length) return { error: `Выберите вариант в поле «${title}»` };
+      if (vals.length || fld.required) answer[fld.key] = vals;
+    } else {
+      const v = wrap.querySelector('input,select')?.value ?? '';
+      if (fld.required && !v.trim()) return { error: `Заполните поле «${title}»` };
+      if (v !== '' || fld.required) answer[fld.key] = v;
+    }
+  }
+  return { answer };
+}
+
+function showOAuthFormSheet(it, method) {
+  const fields = (Array.isArray(method.form) ? method.form : []).filter((f) => f && !f.hidden);
+  if (!fields.length) return startOAuth(it, method, {});
+  const body = el('form', 'form');
+  body.innerHTML = `<p class="fld-desc">${esc(method.label || 'Вход через браузер')} · ${esc(it.name || it.id)}. После нажатия «Продолжить» откроется страница входа провайдера.</p>
+    ${fields.map((f, i) => fieldHtml(f, i)).join('')}
+    <div id="oauth-err" class="connect-error hidden"></div>
+    <div class="perm-btns"><button type="submit" class="primary">Продолжить</button><button type="button" class="ghost" id="oauth-back">Назад</button></div>`;
+  body.addEventListener('change', updateWhen);
+  body.addEventListener('input', updateWhen);
+  body.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const res = collectAnswers(fields, body);
+    if (res.error) { const x = q('#oauth-err', body); x.textContent = res.error; x.classList.remove('hidden'); return; }
+    startOAuth(it, method, res.answer, (msg) => { const x = q('#oauth-err', body); if (x) { x.textContent = msg; x.classList.remove('hidden'); } });
+  });
+  openSheet(method.label || 'Вход', body, 'oauth-form');
+  q('#oauth-back', body).onclick = () => showProviderMethodsSheet(it);
+  updateWhen();
+}
+
+async function startOAuth(it, method, answer, onError) {
+  try {
+    const res = await api.api(`/api/integration/${encodeURIComponent(it.id)}/connect/oauth`, {
+      method: 'POST',
+      body: { methodID: method.id || method.methodID, answer: answer || {} },
+    });
+    showOAuthAttemptSheet(it, method, res.data || {}, answer || {});
+  } catch (e) {
+    if (e?.status === 401) return sessionExpired(e.message);
+    if (onError) onError(e?.message || 'Не удалось начать вход');
+    else toast(e?.message || 'Не удалось начать вход', 3500);
+  }
+}
+
+function cancelOAuth(callRemote = true) {
+  const o = S.oauth;
+  if (!o) return;
+  if (o.timer) clearInterval(o.timer);
+  S.oauth = null;
+  if (callRemote) {
+    api.api(`/api/integration/${encodeURIComponent(o.integrationID)}/connect/oauth/${encodeURIComponent(o.attemptID)}`, { method: 'DELETE' }).catch(() => {});
+  }
+}
+
+async function copyToClipboard(text, btn) {
+  try {
+    if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(text);
+    else {
+      const tmp = document.createElement('textarea');
+      tmp.value = text;
+      document.body.appendChild(tmp);
+      tmp.select();
+      document.execCommand('copy');
+      tmp.remove();
+    }
+    if (btn) {
+      const old = btn.textContent;
+      btn.textContent = 'Скопировано';
+      setTimeout(() => { if (btn.isConnected) btn.textContent = old; }, 1400);
+    }
+  } catch { toast('Не удалось скопировать'); }
+}
+
+function showOAuthAttemptSheet(it, method, a, answer) {
+  cancelOAuth(true);
+  const body = el('div');
+  const instr = a.instructions || '';
+  const codeMatch = instr.match(/code[:\s]+([A-Z0-9][A-Z0-9-]{3,})/i);
+  const code = codeMatch ? codeMatch[1] : '';
+  const needsPaste = a.mode === 'code' || a.paste === true;
+  body.innerHTML = `<p class="fld-desc">${esc(it.name || it.id)} · ${esc(method.label || 'вход по подписке')}</p>
+    ${a.notice ? `<p class="oauth-instr">${esc(a.notice)}</p>` : ''}
+    ${code ? `<div class="oauth-label">Код подтверждения</div><div class="oauth-code" id="oauth-code">${esc(code)}</div><button type="button" class="ghost sm" id="oauth-copy-code">Скопировать код</button>` : ''}
+    <p class="oauth-instr">${code ? 'Откройте страницу входа, введите код подтверждения и войдите в аккаунт.' : esc(instr || 'Откройте страницу входа, войдите в аккаунт и подтвердите доступ.')}</p>
+    <div class="perm-btns">
+      <a class="primary" id="oauth-open" href="${esc(a.url || '#')}" target="_blank" rel="noopener">Открыть страницу входа</a>
+      <button type="button" class="ghost" id="oauth-copy-url">Скопировать ссылку</button>
+    </div>
+    <div class="oauth-url">${esc(a.url || '')}</div>
+    ${needsPaste ? `<div class="oauth-paste"><label class="f-top" for="oauth-paste">Если браузер не вернул в приложение, скопируйте адрес страницы после входа и вставьте сюда</label><input id="oauth-paste" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://…"><button type="button" class="primary" id="oauth-complete">Завершить вход</button></div>` : ''}
+    <div id="oauth-status" class="oauth-status"><span class="spinner"></span><span>Ожидаем подтверждение входа…</span></div>
+    <div id="oauth-err" class="connect-error hidden"></div>
+    <div class="oauth-foot"><button type="button" class="ghost sm" id="oauth-cancel">Отмена</button><button type="button" class="ghost sm hidden" id="oauth-retry">Попробовать снова</button></div>`;
+  openSheet('Вход по подписке', body, 'oauth-attempt');
+  const o = { integrationID: it.id, attemptID: a.attemptID, timer: null };
+  S.oauth = o;
+  const statusEl = q('#oauth-status', body);
+  const errEl = q('#oauth-err', body);
+  const showErr = (msg) => { errEl.textContent = msg; errEl.classList.remove('hidden'); };
+  const stopWith = (msg, retry = true) => {
+    if (o.timer) clearInterval(o.timer);
+    o.timer = null;
+    statusEl.innerHTML = `<span class="oauth-fail">${esc(msg)}</span>`;
+    if (retry) q('#oauth-retry', body).classList.remove('hidden');
+  };
+  if (code) q('#oauth-copy-code', body).onclick = () => copyToClipboard(code, q('#oauth-copy-code', body));
+  q('#oauth-copy-url', body).onclick = () => copyToClipboard(a.url || '', q('#oauth-copy-url', body));
+  q('#oauth-cancel', body).onclick = () => { cancelOAuth(true); showProviderSheet(); };
+  q('#oauth-retry', body).onclick = () => { cancelOAuth(true); startOAuth(it, method, answer || {}); };
+
+  const poll = async () => {
+    if (S.oauth !== o || !o.attemptID) return;
+    try {
+      const res = await api.api(`/api/integration/${encodeURIComponent(it.id)}/connect/oauth/${encodeURIComponent(o.attemptID)}`);
+      if (S.oauth !== o) return;
+      const st = res?.data?.status;
+      if (st === 'complete') {
+        if (o.timer) clearInterval(o.timer);
+        S.oauth = null;
+        await oauthFinished(it);
+      } else if (st === 'failed') {
+        stopWith('Не удалось войти: ' + (res.data.message || 'ошибка провайдера'));
+      } else if (st === 'expired') {
+        stopWith('Время ожидания истекло. Попробуйте ещё раз.');
+      }
+    } catch (e) {
+      if (S.oauth !== o) return;
+      if (e?.status === 404 || e?.status === 400 || e?.status === 410) stopWith(e?.message || 'Попытка входа недействительна');
+    }
+  };
+  o.timer = setInterval(() => { if (!document.hidden) poll(); }, 2000);
+
+  const pasteBtn = q('#oauth-complete', body);
+  if (pasteBtn) {
+    pasteBtn.onclick = async () => {
+      const val = q('#oauth-paste', body).value.trim();
+      if (!val) { showErr('Вставьте адрес из адресной строки браузера после входа'); return; }
+      pasteBtn.disabled = true;
+      pasteBtn.textContent = 'Завершаем…';
+      try {
+        await api.api(`/api/integration/${encodeURIComponent(it.id)}/connect/oauth/${encodeURIComponent(o.attemptID)}/complete`, { method: 'POST', body: { code: val } });
+        await poll();
+        if (S.oauth === o) { pasteBtn.disabled = false; pasteBtn.textContent = 'Завершить вход'; }
+      } catch (e) {
+        pasteBtn.disabled = false;
+        pasteBtn.textContent = 'Завершить вход';
+        if (e?.status === 401) return sessionExpired(e.message);
+        showErr(e?.message || 'Не удалось завершить вход');
+      }
+    };
+  }
+  poll();
+}
+
+async function oauthFinished(it) {
+  S.integrations = [];
+  await loadLocationData();
+  if (S.defaultModel && (!S.model || !findModel(S.model))) S.model = S.defaultModel;
+  closeSheet();
+  renderChips();
+  if (!S.session) renderMessages();
+  toast(`${it.name || 'Провайдер'}: вход выполнен · выберите модель`, 3200);
+  showModelSheet(it.id || '');
 }
 function showProviderKeySheet(it) {
   const body = el('form', 'form');
@@ -1309,6 +1522,7 @@ function showProviderKeySheet(it) {
     btn.disabled = true; btn.textContent = 'Подключаем…';
     try {
       await api.api(`/api/integration/${encodeURIComponent(it.id)}/connect/key`, { method: 'POST', body: { key } });
+      S.integrations = [];
       await loadLocationData();
       if (S.defaultModel && (!S.model || !findModel(S.model))) S.model = S.defaultModel;
       closeSheet();
@@ -1335,7 +1549,7 @@ function showSettings() {
       <div class="k">Проект</div><div class="v">${esc(S.project?.canonical || '—')}</div>
     </div>
     <div class="settings-btns">
-      <button type="button" class="ghost" id="set-providers">${ic('plus', 18)} Провайдеры и API-ключи</button>
+      <button type="button" class="ghost" id="set-providers">${ic('plus', 18)} Провайдеры и подписки</button>
       <a class="ghost" href="${esc(c?.url || '#')}" target="_blank" rel="noopener">${ic('external', 18)} Открыть полный веб-интерфейс</a>
       <button type="button" class="ghost" id="set-refresh">${ic('refresh', 18)} Проверить связь</button>
       <button type="button" class="ghost danger" id="set-logout">Отключиться от сервера</button>
@@ -1535,8 +1749,8 @@ function showForm(force) {
       toast(err?.message || 'Не удалось отправить форму');
     }
   });
-  updateWhen();
   openSheet(f.title || 'Форма', body, 'form');
+  updateWhen();
 }
 
 /* ---------- Привязка интерфейса ---------- */
